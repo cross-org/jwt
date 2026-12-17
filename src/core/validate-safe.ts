@@ -3,18 +3,19 @@ import { unsafeParseJOSEHeader, unsafeParseJWT, validateJWT } from "./validate.t
 import { err, ok, type Result } from "../types/result.ts";
 import type { JOSEHeader, JWTPayload } from "../types/claims.ts";
 import type { JWTOptions } from "../types/options.ts";
+import type { KeyResolver } from "../crypto/jwks.ts";
 import { type JWTError, toJWTError } from "../errors/index.ts";
 
 /**
  * Safely validates a JWT and returns a Result type instead of throwing.
  * @param jwt - The JWT string to validate.
- * @param key - The validation key (CryptoKey, string, or false for unsecured).
+ * @param key - The validation key (CryptoKey, string, false for unsecured, or a key resolver).
  * @param options - Optional JWT validation options.
  * @returns A Result containing the JWT payload or an error.
  */
 export async function validateJWTSafe(
     jwt: string,
-    key: CryptoKey | string | false,
+    key: CryptoKey | string | false | KeyResolver,
     options?: JWTOptions,
 ): Promise<Result<JWTPayload, JWTError>> {
     try {
@@ -22,6 +23,8 @@ export async function validateJWTSafe(
         if (key === false) {
             payload = await validateJWT(jwt, false, options);
         } else if (typeof key === "string") {
+            payload = await validateJWT(jwt, key, options);
+        } else if (typeof key === "function") {
             payload = await validateJWT(jwt, key, options);
         } else {
             payload = await validateJWT(jwt, key, options);

@@ -25,6 +25,8 @@ import { verifyWithRSAPSS } from "../crypto/sign-verify/rsapss.ts";
 import { verifyWithEdDSA } from "../crypto/sign-verify/eddsa.ts";
 
 import type { JOSEHeader, JWTPayload } from "../types/claims.ts";
+import type { KeyResolver } from "../crypto/jwks.ts";
+import { isJWTError } from "../errors/index.ts";
 
 /**
  * Validates and parses a JWT, verifies it with the given key, and returns the contained payload.
@@ -58,10 +60,23 @@ export async function validateJWT(jwt: string, key: CryptoKey, options?: JWTOpti
 export async function validateJWT(jwt: string, key: false, options?: JWTOptions): Promise<JWTPayload>;
 
 /**
+ * Validates and parses a JWT, verifying it with the key returned by a key resolver, and returns the payload.
+ * The resolver receives the (not yet verified) JOSE header and selects the key, e.g. by `kid`.
+ * See `createLocalJWKSet` and `createRemoteJWKSet`.
+ *
+ * @param {string} jwt - The encoded JWT string.
+ * @param {KeyResolver} key - A function returning the verification key for the JWT's header.
+ * @param {JWTOptions} options - Options to customize JWT parsing behavior.
+ * @returns {Promise<JWTPayload>} A promise resolving to an object representing the decoded JWT payload.
+ */
+export async function validateJWT(jwt: string, key: KeyResolver, options?: JWTOptions): Promise<JWTPayload>;
+
+/**
  * Validates and parses a JWT, verifying it with the given key.
  *
  * @param {string} jwt - The encoded JWT string.
- * @param {CryptoKey | string} key - The HMAC key, RSA/ECDSA public key, or a string to generate a key from.
+ * @param {CryptoKey | string | false | KeyResolver} key - The HMAC key, public key, a string to generate an HMAC key
+ * from, `false` for unsecured JWTs, or a key resolver.
  * @param {JWTOptions} [options] - Options to customize JWT validation (optional).
  * @returns {Promise<JWTPayload>} A promise resolving to the decoded JWT payload.
  * @throws {JWTUnsupportedAlgorithmError} If the key algorithm is not supported.
@@ -78,12 +93,17 @@ export async function validateJWT(jwt: string, key: false, options?: JWTOptions)
  */
 export async function validateJWT(
     jwt: string,
-    key: CryptoKey | string | false,
+    key: CryptoKey | string | false | KeyResolver,
     options?: JWTOptions,
 ): Promise<JWTPayload> {
     options = simpleMerge(defaultOptions, options);
 
     const jwtParts = validateParts(jwt, true);
+    const header = parseJSONPart(jwtParts[0], "header") as JOSEHeader;
+
+    if (typeof key === "function") {
+        key = await resolveKey(key, header);
+    }
 
     const { algorithm, key: processedKey } = await processKey(key, options);
 
@@ -91,7 +111,6 @@ export async function validateJWT(
         throw new JWTAlgorithmMismatchError(`Algorithm '${algorithm}' is not in the list of allowed algorithms.`);
     }
 
-    const header = parseJSONPart(jwtParts[0], "header") as JOSEHeader;
     validateHeader(header, algorithm, options);
 
     const unsignedData = `${jwtParts[0]}.${jwtParts[1]}`;
@@ -175,6 +194,32 @@ function parseJSONPart(part: string, partName: "header" | "payload"): Record<str
     }
     return parsed;
 }
+/**
+ * Calls a key resolver and checks that it returned a key.
+ *
+ * @param {KeyResolver} resolver - The key resolver.
+ * @param {JOSEHeader} header - The (unverified) JOSE header of the JWT.
+ * @returns {Promise<CryptoKey>} The resolved key.
+ * @throws {JWTValidationError} If the resolver fails or does not return a CryptoKey.
+ */
+async function resolveKey(resolver: KeyResolver, header: JOSEHeader): Promise<CryptoKey> {
+    let resolved: unknown;
+    try {
+        // Pass a copy so that the resolver cannot alter the header that is validated afterwards.
+        resolved = await resolver(structuredClone(header));
+    } catch (error) {
+        if (isJWTError(error)) {
+            throw error;
+        }
+        throw new JWTValidationError("Key resolver failed.", { cause: error });
+    }
+    // Resolvers must return a real key: unsecured validation can never be selected by a (possibly remote) resolver.
+    if (typeof resolved !== "object" || resolved === null || !("algorithm" in resolved) || !("type" in resolved)) {
+        throw new JWTValidationError("Key resolver must return a CryptoKey.");
+    }
+    return resolved as CryptoKey;
+}
+
 /**
  * Validates the JOSE header against the verification algorithm and options (RFC 7515 section 5.2, RFC 8725).
  *

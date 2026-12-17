@@ -4,6 +4,8 @@
 export { signJWT } from "./src/core/sign.ts";
 export { unsafeParseJOSEHeader, unsafeParseJWT, validateJWT } from "./src/core/validate.ts";
 export { exportPEMKey, generateKey, generateKeyPair, importPEMKey } from "./src/crypto/keys.ts";
+export { exportJWK, importJWK } from "./src/crypto/jwk.ts";
+export { createLocalJWKSet, createRemoteJWKSet } from "./src/crypto/jwks.ts";
 
 // Result type and utilities
 export type { Err, Ok, Result } from "./src/types/result.ts";
@@ -34,6 +36,8 @@ export type {
     SupportedKeyAlgorithms,
     SupportedKeyPairAlgorithms,
 } from "./src/crypto/keys.ts";
+export type { JWK, SupportedJWKAlgorithms } from "./src/crypto/jwk.ts";
+export type { JWKSet, KeyResolver, RemoteJWKSetOptions } from "./src/crypto/jwks.ts";
 export type { JWTOptions } from "./src/types/options.ts";
 export type { JOSEHeader, JWTPayload } from "./src/types/claims.ts";
 
@@ -44,4 +48,11 @@ export { validateJWT as verifyJWT } from "./src/core/validate.ts";
 // Safe error handling variants (always return Result types)
 export { signJWTSafe } from "./src/core/sign-safe.ts";
 export { unsafeParseJOSEHeaderSafe, unsafeParseJWTSafe, validateJWTSafe } from "./src/core/validate-safe.ts";
-export { exportPEMKeySafe, generateKeyPairSafe, generateKeySafe, importPEMKeySafe } from "./src/crypto/keys-safe.ts";
+export {
+    exportJWKSafe,
+    exportPEMKeySafe,
+    generateKeyPairSafe,
+    generateKeySafe,
+    importJWKSafe,
+    importPEMKeySafe,
+} from "./src/crypto/keys-safe.ts";
