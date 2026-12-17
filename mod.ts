@@ -14,6 +14,7 @@ export type { JWTError } from "./src/errors/index.ts";
 export {
     JWTAlgorithmMismatchError,
     JWTAmbiguousClaimError,
+    JWTClaimValidationError,
     JWTExpiredError,
     JWTFormatError,
     JWTInvalidHeaderError,

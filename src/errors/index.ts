@@ -96,6 +96,28 @@ export class JWTInvalidHeaderError extends JWTValidationError {
 }
 
 /**
+ * Represents an error caused by a claim that does not have the expected value, such as an
+ * unexpected issuer (`iss`), audience (`aud`) or subject (`sub`).
+ */
+export class JWTClaimValidationError extends JWTValidationError {
+    /**
+     * The name of the claim that failed validation.
+     */
+    claim: string;
+
+    /**
+     * Creates a new JWTClaimValidationError.
+     * @param claim - The name of the claim that failed validation (e.g. 'iss', 'aud').
+     * @param message - A descriptive message about the failure.
+     */
+    constructor(claim: string, message: string) {
+        super(message);
+        this.name = "JWTClaimValidationError";
+        this.claim = claim;
+    }
+}
+
+/**
  * Represents an error caused by a JWT that is missing a required standard claim.
  */
 export class JWTRequiredClaimMissingError extends JWTValidationError {
@@ -163,6 +185,7 @@ export type JWTError =
     | JWTExpiredError
     | JWTNotYetValidError
     | JWTInvalidHeaderError
+    | JWTClaimValidationError
     | JWTRequiredClaimMissingError
     | JWTAmbiguousClaimError
     | JWTRequiredOptionMissingError

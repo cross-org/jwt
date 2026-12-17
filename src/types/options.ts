@@ -54,6 +54,40 @@ export interface JWTOptions {
      * an "application/" prefix is ignored, as allowed by RFC 7515 section 4.1.9. Not checked when omitted.
      */
     typ?: string;
+
+    /**
+     * Allow-list of algorithms accepted when validating (e.g. ["RS256", "ES256"]). The key's algorithm must be
+     * in the list, which also allows rejecting unsecured validation by leaving out "none".
+     */
+    algorithms?: string[];
+
+    /**
+     * Expected issuer(s) when validating. The `iss` claim must equal one of the given values.
+     */
+    issuer?: string | string[];
+
+    /**
+     * Expected audience(s) when validating. The `aud` claim (a string or an array of strings) must contain
+     * at least one of the given values.
+     */
+    audience?: string | string[];
+
+    /**
+     * Expected subject when validating. The `sub` claim must equal this value.
+     */
+    subject?: string;
+
+    /**
+     * Claims that must be present in the payload when validating (e.g. ["exp", "jti"]).
+     */
+    requiredClaims?: string[];
+
+    /**
+     * Maximum age of the token when validating, as a duration string (e.g. "15m") or a number of seconds.
+     * Requires an `iat` claim; tokens issued longer ago (or in the future), beyond the clock skew leeway,
+     * are rejected.
+     */
+    maxTokenAge?: string | number;
 }
 
 /**

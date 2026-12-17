@@ -1,6 +1,8 @@
 // validate.ts
 import { simpleMerge } from "@cross/deepmerge";
 import {
+    JWTAlgorithmMismatchError,
+    JWTClaimValidationError,
     JWTExpiredError,
     JWTFormatError,
     JWTInvalidHeaderError,
@@ -10,7 +12,7 @@ import {
     JWTUnsupportedAlgorithmError,
     JWTValidationError,
 } from "../errors/index.ts";
-import { assertNumericDateClaims, isJSONObject, now } from "../utils/claims.ts";
+import { assertNumericDateClaims, isJSONObject, now, parseDuration } from "../utils/claims.ts";
 import { defaultOptions } from "../types/options.ts";
 import type { JWTOptions } from "../types/options.ts";
 import { decodeBase64Url, textDecode } from "../utils/encoding.ts";
@@ -69,6 +71,9 @@ export async function validateJWT(jwt: string, key: false, options?: JWTOptions)
  * @throws {JWTRequiredClaimMissingError} If the 'exp' or 'nbf' claims are missing (and validation is enabled).
  * @throws {JWTParseError} If the JWT header or payload is not a valid UTF-8 encoded JSON object.
  * @throws {JWTInvalidHeaderError} If the header's `alg` does not match the key, it contains `crit`, or `typ` is unexpected.
+ * @throws {JWTAlgorithmMismatchError} If the key's algorithm is not in the `algorithms` allow-list.
+ * @throws {JWTClaimValidationError} If `iss`, `aud`, `sub` or `iat` do not match the `issuer`, `audience`,
+ * `subject` or `maxTokenAge` options.
  */
 export async function validateJWT(
     jwt: string,
@@ -80,6 +85,10 @@ export async function validateJWT(
     const jwtParts = validateParts(jwt, true);
 
     const { algorithm, key: processedKey } = await processKey(key, options);
+
+    if (options?.algorithms !== undefined && !options.algorithms.includes(algorithm)) {
+        throw new JWTAlgorithmMismatchError(`Algorithm '${algorithm}' is not in the list of allowed algorithms.`);
+    }
 
     const header = parseJSONPart(jwtParts[0], "header") as JOSEHeader;
     validateHeader(header, algorithm, options);
@@ -245,6 +254,59 @@ function validateClaims(payload: JWTPayload, options?: JWTOptions): void {
             }
         } else {
             throw new JWTRequiredClaimMissingError("nbf");
+        }
+    }
+
+    for (const claim of options?.requiredClaims ?? []) {
+        if (payload[claim] === undefined) {
+            throw new JWTRequiredClaimMissingError(claim);
+        }
+    }
+
+    if (options?.issuer !== undefined) {
+        const issuers = Array.isArray(options.issuer) ? options.issuer : [options.issuer];
+        if (payload.iss === undefined) {
+            throw new JWTRequiredClaimMissingError("iss");
+        }
+        if (typeof payload.iss !== "string" || !issuers.includes(payload.iss)) {
+            throw new JWTClaimValidationError("iss", "Unexpected 'iss' claim value.");
+        }
+    }
+
+    if (options?.audience !== undefined) {
+        const expected = Array.isArray(options.audience) ? options.audience : [options.audience];
+        if (payload.aud === undefined) {
+            throw new JWTRequiredClaimMissingError("aud");
+        }
+        const audiences: unknown[] = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+        if (!audiences.some((aud) => typeof aud === "string" && expected.includes(aud))) {
+            throw new JWTClaimValidationError("aud", "Unexpected 'aud' claim value.");
+        }
+    }
+
+    if (options?.subject !== undefined) {
+        if (payload.sub === undefined) {
+            throw new JWTRequiredClaimMissingError("sub");
+        }
+        if (payload.sub !== options.subject) {
+            throw new JWTClaimValidationError("sub", "Unexpected 'sub' claim value.");
+        }
+    }
+
+    if (options?.maxTokenAge !== undefined) {
+        const maxAge = typeof options.maxTokenAge === "number"
+            ? options.maxTokenAge
+            : parseDuration(options.maxTokenAge);
+        if (payload.iat === undefined) {
+            throw new JWTRequiredClaimMissingError("iat");
+        }
+        const leeway = options?.clockSkewLeewaySeconds || 0;
+        const age = now() - payload.iat;
+        if (age > maxAge + leeway) {
+            throw new JWTExpiredError();
+        }
+        if (age < -leeway) {
+            throw new JWTClaimValidationError("iat", "JWT 'iat' claim is in the future.");
         }
     }
 }
