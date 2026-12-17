@@ -144,6 +144,15 @@ export const algorithmMapping = deepFreeze({
         name: "ECDSA",
         namedCurve: "P-384",
     },
+    ES512: {
+        name: "ECDSA",
+        namedCurve: "P-521",
+    },
+
+    // EdDSA (RFC 8037), Ed25519 only
+    EdDSA: {
+        name: "Ed25519",
+    },
 
     // RSA-PPS
     PS256: {

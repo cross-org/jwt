@@ -1,4 +1,14 @@
 /**
+ * JWS algorithm names for the supported ECDSA curves (RFC 7518 section 3.4).
+ * Note that P-521 maps to ES512, as the algorithm is named after its hash.
+ */
+const ecdsaAlgorithms: Record<string, string> = {
+    "P-256": "ES256",
+    "P-384": "ES384",
+    "P-521": "ES512",
+};
+
+/**
  * Detects the algorithm used by a provided CryptoKey object.
  *
  * @param {CryptoKey | "none"} key - The key to analyze, or a "none"-string.
@@ -16,7 +26,9 @@ export function detectAlgorithm(key: CryptoKey | "none"): string | null {
         } else if (algorithm.name === "RSA-PSS") {
             return `PS${(algorithm as RsaHashedKeyAlgorithm).hash.name.replace("SHA-", "")}`;
         } else if (algorithm.name === "ECDSA") {
-            return `ES${(algorithm as EcKeyAlgorithm).namedCurve.replace("P-", "")}`;
+            return ecdsaAlgorithms[(algorithm as EcKeyAlgorithm).namedCurve] ?? null;
+        } else if (algorithm.name === "Ed25519") {
+            return "EdDSA";
         }
     }
 

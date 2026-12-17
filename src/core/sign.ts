@@ -17,6 +17,7 @@ import { signWithRSA } from "../crypto/sign-verify/rsa.ts";
 import { signWithHMAC } from "../crypto/sign-verify/hmac.ts";
 import { signWithECDSA } from "../crypto/sign-verify/ecdsa.ts";
 import { signWithRSAPSS } from "../crypto/sign-verify/rsapss.ts";
+import { signWithEdDSA } from "../crypto/sign-verify/eddsa.ts";
 
 import type { JOSEHeader, JWTPayload } from "../types/claims.ts";
 
@@ -184,6 +185,8 @@ export async function sign(key: CryptoKey, data: string, options?: JWTOptions) {
             return await signWithECDSA(key, data);
         case "RSA-PSS":
             return await signWithRSAPSS(key, data, options);
+        case "Ed25519":
+            return await signWithEdDSA(key, data);
         default:
             throw new JWTUnsupportedAlgorithmError("Unsupported algorithm");
     }
