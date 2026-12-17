@@ -28,7 +28,9 @@ export interface JWTOptions {
      */
     clockSkewLeewaySeconds?: number;
     /**
-     * Salt length for RSA-PSS sign and verify (default: 32).
+     * Salt length for RSA-PSS sign and verify. Defaults to the hash output length as required by RFC 7518
+     * (32 for PS256, 48 for PS384, 64 for PS512). Versions before 1.1 always used 32; pass `saltLength: 32`
+     * to verify PS384/PS512 tokens created by those versions.
      */
     saltLength?: number;
     /**

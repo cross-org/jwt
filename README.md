@@ -234,7 +234,7 @@ interface JWTOptions {
     validateNbf?: boolean;
     //The number of seconds of leeway to allow for clock skew during expiration validation. (default: 60)
     clockSkewLeewaySeconds?: number;
-    //Salt length for RSA-PSS sign and verify (default: 32).
+    // Salt length for RSA-PSS sign and verify (default: hash length, i.e. 32/48/64 for PS256/PS384/PS512).
     saltLength?: number;
     // A duration string (e.g., "1h", "30m") specifying the expiration time claim relative to the current time.
     // Cannot be used if the `exp` claim is explicitly set in the payload.
