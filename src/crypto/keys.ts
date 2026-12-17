@@ -79,13 +79,10 @@ export async function generateKey(
         );
     }
 
-    const algo = algorithmMapping[algorithm!] as HmacKeyGenParams;
-    return await crypto.subtle.importKey(
-        "raw",
-        encodedKey as BufferSource,
-        algo,
-        false,
-        ["sign", "verify"],
+    const algo: HmacImportParams = { ...(algorithmMapping[algorithm] as HmacImportParams) };
+    return await wrapCryptoError(
+        () => crypto.subtle.importKey("raw", encodedKey as BufferSource, algo, false, ["sign", "verify"]),
+        "HMAC key import failed.",
     );
 }
 
@@ -148,20 +145,21 @@ export async function generateKeyPair(
             );
         }
 
-        const algo = algorithmMapping[algorithm!] as RsaHashedKeyGenParams;
-        algo.modulusLength = modulusLength;
-        algo.publicExponent = new Uint8Array([0x01, 0x00, 0x01]);
-        return await crypto.subtle.generateKey(
-            algo,
-            true,
-            ["sign", "verify"],
+        // Build a fresh parameter object; never mutate the shared algorithmMapping.
+        const algo: RsaHashedKeyGenParams = {
+            ...(algorithmMapping[algorithm] as RsaHashedImportParams),
+            modulusLength,
+            publicExponent: new Uint8Array([0x01, 0x00, 0x01]),
+        };
+        return await wrapCryptoError(
+            () => crypto.subtle.generateKey(algo, true, ["sign", "verify"]) as Promise<CryptoKeyPair>,
+            "Key pair generation failed.",
         );
     } else if (algorithm.startsWith("ES")) {
-        const algo = algorithmMapping[algorithm!] as EcKeyGenParams;
-        return await crypto.subtle.generateKey(
-            algo,
-            true,
-            ["sign", "verify"],
+        const algo: EcKeyGenParams = { ...(algorithmMapping[algorithm] as EcKeyGenParams) };
+        return await wrapCryptoError(
+            () => crypto.subtle.generateKey(algo, true, ["sign", "verify"]) as Promise<CryptoKeyPair>,
+            "Key pair generation failed.",
         );
     } else {
         throw new JWTUnsupportedAlgorithmError("Unsupported key algorithm");
@@ -214,6 +212,8 @@ export function exportPEMKey(key: CryptoKey, options: ExportPEMKeyOptions): Prom
  * @param key - The CryptoKey to export.
  * @param filePathOrOptions - (Optional) Path to write the PEM-formatted key to, or an ExportPEMKeyOptions object.
  * @returns {Promise<string>} A Promise resolving to the PEM-formatted key string.
+ * @throws {JWTUnsupportedAlgorithmError} If the key is a secret (HMAC) key, which has no PEM representation.
+ * @throws {JWTFormatError} If the key cannot be exported (e.g. it is not extractable) or the file cannot be written.
  */
 export async function exportPEMKey(key: CryptoKey, filePathOrOptions?: string | ExportPEMKeyOptions): Promise<string> {
     let filePath: string | undefined;
@@ -226,17 +226,26 @@ export async function exportPEMKey(key: CryptoKey, filePathOrOptions?: string | 
         filePath = options?.filePath;
     }
 
-    const keyType = key.type;
+    const keyType = key?.type;
+    if (keyType !== "private" && keyType !== "public") {
+        throw new JWTUnsupportedAlgorithmError("Only public and private keys can be exported in PEM format.");
+    }
 
-    const exportedKey = await crypto.subtle.exportKey(
-        keyType === "private" ? "pkcs8" : "spki",
-        key,
-    );
+    let exportedKey: ArrayBuffer;
+    try {
+        exportedKey = await crypto.subtle.exportKey(keyType === "private" ? "pkcs8" : "spki", key);
+    } catch (error) {
+        throw new JWTFormatError("Key export failed. Is the key extractable?", { cause: error });
+    }
 
     const pemKey = formatAsPem(keyType === "private" ? "PRIVATE KEY" : "PUBLIC KEY", exportedKey);
 
     if (filePath) {
-        await writeFile(filePath, pemKey, { mode: options?.mode ?? 0o600 });
+        try {
+            await writeFile(filePath, pemKey, { mode: options?.mode ?? 0o600 });
+        } catch (error) {
+            throw new JWTFormatError("Failed to write PEM file.", { cause: error });
+        }
     }
 
     return pemKey;
@@ -262,41 +271,104 @@ function formatAsPem(header: string, keyData: ArrayBuffer) {
  * @param {SupportedKeyPairAlgorithms} algorithm - The identifier of the key algorithm.
  * @returns {Promise<CryptoKey>} A Promise resolving to the imported CryptoKey.
  * @throws {JWTUnsupportedAlgorithmError} If the specified algorithm is not supported.
- * @throws {JWTFormatError} If the provided keyDataOrPath is not in a valid PEM format.
+ * @throws {JWTFormatError} If the provided keyDataOrPath is not in a valid PEM format, uses an unsupported
+ * PEM type (only "PRIVATE KEY" (PKCS#8) and "PUBLIC KEY" (SPKI) are supported), or cannot be read.
  */
 export async function importPEMKey(keyDataOrPath: string, algorithm: SupportedKeyPairAlgorithms): Promise<CryptoKey> {
-    if (algorithm === "none" || !algorithmMapping[algorithm]) {
+    if (algorithm === "none" || !Object.hasOwn(algorithmMapping, algorithm)) {
         throw new JWTUnsupportedAlgorithmError("Unsupported key algorithm");
     }
+    if (typeof keyDataOrPath !== "string") {
+        throw new JWTFormatError("Expected PEM key data or a file path.");
+    }
 
-    const algo = algorithmMapping[algorithm] as { name: string; hash?: string; namedCurve?: string };
+    const algo = { ...algorithmMapping[algorithm] } as { name: string; hash?: string; namedCurve?: string };
 
     let pemString: string;
 
     if (keyDataOrPath.includes("-----BEGIN")) {
         pemString = keyDataOrPath;
     } else {
-        const fileBuffer = await readFile(keyDataOrPath);
-        pemString = textDecode(new Uint8Array(fileBuffer));
+        try {
+            const fileBuffer = await readFile(keyDataOrPath);
+            pemString = textDecode(new Uint8Array(fileBuffer));
+        } catch (error) {
+            throw new JWTFormatError("Failed to read PEM file.", { cause: error });
+        }
     }
 
-    if (!pemString.includes("-----BEGIN")) {
+    const { label, body } = parsePem(pemString);
+
+    let keyType: "private" | "public";
+    if (label === "PRIVATE KEY") {
+        keyType = "private";
+    } else if (label === "PUBLIC KEY") {
+        keyType = "public";
+    } else if (label === "RSA PRIVATE KEY" || label === "EC PRIVATE KEY") {
+        throw new JWTFormatError(
+            `Unsupported PEM type "${label}". Convert it to PKCS#8 first, e.g. "openssl pkcs8 -topk8 -nocrypt -in key.pem".`,
+        );
+    } else if (label === "RSA PUBLIC KEY") {
+        throw new JWTFormatError(
+            `Unsupported PEM type "${label}". Convert it to SPKI first, e.g. "openssl rsa -RSAPublicKey_in -pubout -in key.pem".`,
+        );
+    } else {
+        throw new JWTFormatError(`Unsupported PEM type "${label}".`);
+    }
+
+    let binaryDer: Uint8Array;
+    try {
+        binaryDer = decodeBase64(body);
+    } catch (error) {
+        throw new JWTFormatError("Invalid PEM: malformed base64 content.", { cause: error });
+    }
+
+    return await wrapCryptoError(
+        () =>
+            crypto.subtle.importKey(
+                keyType === "private" ? "pkcs8" : "spki",
+                binaryDer as BufferSource,
+                algo,
+                false,
+                keyType === "private" ? ["sign"] : ["verify"],
+            ),
+        `Failed to import PEM key for algorithm ${algorithm}.`,
+        JWTFormatError,
+    );
+}
+
+/**
+ * Extracts the label and base64 body of the first PEM block in a string.
+ * Surrounding whitespace and text outside the block are ignored.
+ *
+ * @param {string} pem - The PEM-formatted string.
+ * @returns {{ label: string; body: string }} The PEM label (e.g. "PUBLIC KEY") and its whitespace-free base64 body.
+ * @throws {JWTFormatError} If no well-formed PEM block is found.
+ */
+function parsePem(pem: string): { label: string; body: string } {
+    const match = pem.match(/-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/);
+    if (!match) {
         throw new JWTFormatError("Wrong format. Not PEM?");
     }
+    return { label: match[1], body: match[2].replace(/\s/g, "") };
+}
 
-    const keyType = pemString.includes("PRIVATE KEY") ? "private" : "public";
-
-    const pemHeader = `-----BEGIN ${keyType} KEY-----`;
-    const pemFooter = `-----END ${keyType} KEY-----`;
-    const pemContents = pemString.substring(pemHeader.length, pemString.length - pemFooter.length);
-    const cleanBase64 = pemContents.replace(/\s/g, "");
-    const binaryDer = decodeBase64(cleanBase64);
-
-    return await crypto.subtle.importKey(
-        keyType === "private" ? "pkcs8" : "spki",
-        binaryDer,
-        { ...algo },
-        false,
-        keyType === "private" ? ["sign"] : ["verify"],
-    );
+/**
+ * Runs a WebCrypto operation and wraps any thrown error into a JWT error type.
+ *
+ * @param {() => Promise<T>} operation - The operation to run.
+ * @param {string} message - Message for the wrapping error.
+ * @param errorClass - The JWT error class to wrap with (default: JWTValidationError).
+ * @returns {Promise<T>} The operation's result.
+ */
+async function wrapCryptoError<T>(
+    operation: () => Promise<T>,
+    message: string,
+    errorClass: typeof JWTValidationError | typeof JWTFormatError = JWTValidationError,
+): Promise<T> {
+    try {
+        return await operation();
+    } catch (error) {
+        throw new errorClass(message, { cause: error });
+    }
 }

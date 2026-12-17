@@ -1,7 +1,7 @@
 // cryptokeys-safe.ts
 import { exportPEMKey, generateKey, generateKeyPair, importPEMKey } from "./keys.ts";
 import { err, ok, type Result } from "../types/result.ts";
-import type { JWTError } from "../errors/index.ts";
+import { type JWTError, toJWTError } from "../errors/index.ts";
 import type {
     ExportPEMKeyOptions,
     GenerateKeyOptions,
@@ -24,7 +24,7 @@ export async function generateKeySafe(
         const key = await generateKey(keyStr, optionsOrAlgorithm);
         return ok(key);
     } catch (error) {
-        return err(error as JWTError);
+        return err(toJWTError(error));
     }
 }
 
@@ -40,7 +40,7 @@ export async function generateKeyPairSafe(
         const keyPair = await generateKeyPair(optionsOrAlgorithm);
         return ok(keyPair);
     } catch (error) {
-        return err(error as JWTError);
+        return err(toJWTError(error));
     }
 }
 
@@ -62,7 +62,7 @@ export async function exportPEMKeySafe(
             : await exportPEMKey(key);
         return ok(pem);
     } catch (error) {
-        return err(error as JWTError);
+        return err(toJWTError(error));
     }
 }
 
@@ -80,6 +80,6 @@ export async function importPEMKeySafe(
         const key = await importPEMKey(pem, algorithm);
         return ok(key);
     } catch (error) {
-        return err(error as JWTError);
+        return err(toJWTError(error));
     }
 }

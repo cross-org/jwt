@@ -134,6 +134,10 @@ const importedPrivateKey = await importPEMKey("./private_key_RS512.pem", "RS512"
 const importedPublicKey = await importPEMKey("./public_key_RS512.pem", "RS512");
 ```
 
+> `importPEMKey` supports PKCS#8 (`-----BEGIN PRIVATE KEY-----`) and SPKI (`-----BEGIN PUBLIC KEY-----`) keys. Legacy
+> PKCS#1/SEC1 keys (`RSA PRIVATE KEY`, `EC PRIVATE KEY`) can be converted with
+> `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key-pkcs8.pem`.
+
 **Safe Error Handling Functions**
 
 For functional programming patterns or similar use cases you can use the `*Safe` variants that return

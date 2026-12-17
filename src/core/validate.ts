@@ -11,6 +11,7 @@ import {
     JWTValidationError,
 } from "../errors/index.ts";
 import { detectAlgorithm } from "../utils/index.ts";
+import { assertNumericDateClaims, isJSONObject, now } from "../utils/claims.ts";
 import { algorithmMapping, defaultOptions } from "../types/options.ts";
 import type { JWTOptions } from "../types/options.ts";
 import { decodeBase64Url, textDecode } from "../utils/encoding.ts";
@@ -68,6 +69,7 @@ export async function validateJWT(jwt: string, key: false, options?: JWTOptions)
  * @throws {JWTExpiredError} If the JWT has expired (and expiration validation is enabled).
  * @throws {JWTNotYetValidError} If the JWT is not yet valid based on its 'nbf' claim (and 'nbf' validation is enabled).
  * @throws {JWTRequiredClaimMissingError} If the 'exp' or 'nbf' claims are missing (and validation is enabled).
+ * @throws {JWTParseError} If the JWT payload is not valid UTF-8 encoded JSON object.
  */
 export async function validateJWT(
     jwt: string,
@@ -76,7 +78,7 @@ export async function validateJWT(
 ): Promise<JWTPayload> {
     options = simpleMerge(defaultOptions, options);
 
-    const jwtParts = validateParts(jwt);
+    const jwtParts = validateParts(jwt, true);
 
     const { algorithm, key: processedKey } = await processKey(key, options);
 
@@ -86,56 +88,80 @@ export async function validateJWT(
     if (algorithm === "none") {
         // Skip signature validation for unsecured JWTs
     } else {
-        const isValid = await verify(processedKey as CryptoKey, unsignedData, signature, options);
+        let isValid: boolean;
+        try {
+            isValid = await verify(processedKey as CryptoKey, unsignedData, signature, options);
+        } catch (error) {
+            if (error instanceof JWTUnsupportedAlgorithmError) {
+                throw error;
+            }
+            throw new JWTValidationError("JWT verification failed.", { cause: error });
+        }
         if (!isValid) {
             throw new JWTValidationError("JWT verification failed.");
         }
     }
 
-    let payload: JWTPayload;
-    try {
-        payload = JSON.parse(textDecode(decodeBase64Url(jwtParts[1])));
-    } catch (_error) {
-        throw new JWTParseError("Invalid JWT payload: malformed JSON");
-    }
+    const payload = parseJSONPart(jwtParts[1], "payload") as JWTPayload;
 
     validateClaims(payload, options);
 
     return payload;
 }
 
-function validateParts(jwt: string): string[] {
+const JWT_PART_NAMES = ["Header", "Payload", "Signature"] as const;
+
+/**
+ * Splits a compact JWT into its three parts and checks that each one is valid base64url.
+ *
+ * @param {string} jwt - The encoded JWT string.
+ * @param {boolean} includeSignature - Whether the signature part should be checked as well.
+ * @returns {string[]} The three (still encoded) parts of the JWT.
+ * @throws {JWTFormatError} If the JWT does not have three parts or a part is not valid base64url.
+ */
+function validateParts(jwt: string, includeSignature: boolean): string[] {
+    if (typeof jwt !== "string") {
+        throw new JWTFormatError("Invalid JWT format: expected a string");
+    }
     const jwtParts = jwt.split(".");
     if (jwtParts.length !== 3) {
         throw new JWTFormatError("Invalid JWT format");
     }
 
-    enum JWTParts {
-        Header = 0,
-        Payload = 1,
-        Signature = 2,
-    }
-
-    for (let i = 0; i < jwtParts.length; i++) {
+    const partsToCheck = includeSignature ? 3 : 2;
+    for (let i = 0; i < partsToCheck; i++) {
         try {
-            switch (i) {
-                case JWTParts.Header:
-                    decodeBase64Url(jwtParts[i]);
-                    break;
-                case JWTParts.Payload:
-                    decodeBase64Url(jwtParts[i]);
-                    break;
-            }
+            decodeBase64Url(jwtParts[i]);
         } catch (err) {
             if (err instanceof TypeError || err instanceof RangeError) {
-                const partName = Object.keys(JWTParts)[i];
-                throw new JWTFormatError(`Invalid Base64URL encoding in JWT ${partName}`);
+                throw new JWTFormatError(`Invalid Base64URL encoding in JWT ${JWT_PART_NAMES[i]}`, { cause: err });
             } else {
                 throw err;
             }
         }
     }
     return jwtParts;
+}
+
+/**
+ * Decodes a base64url encoded JWT part and parses it as a JSON object.
+ *
+ * @param {string} part - The base64url encoded part.
+ * @param {string} partName - Name of the part, used in error messages.
+ * @returns {Record<string, unknown>} The parsed JSON object.
+ * @throws {JWTParseError} If the part is not valid UTF-8 JSON, or not a JSON object.
+ */
+function parseJSONPart(part: string, partName: "header" | "payload"): Record<string, unknown> {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(textDecode(decodeBase64Url(part)));
+    } catch (error) {
+        throw new JWTParseError(`Invalid JWT ${partName}: malformed JSON`, { cause: error });
+    }
+    if (!isJSONObject(parsed)) {
+        throw new JWTParseError(`Invalid JWT ${partName}: must be a JSON object`);
+    }
+    return parsed;
 }
 /**
  * Processes the provided key and options, handling algorithm selection, key generation, and compatibility checks.
@@ -185,17 +211,21 @@ async function processKey(
  *
  * @param {JWTPayload} payload - The JWT payload to validate.
  * @param {JWTOptions} [options] - Options for JWT creation.
- * @throws {JWTValidationError} If the 'exp' claim expired.
+ * @throws {JWTValidationError} If a time-based claim is not a finite number.
+ * @throws {JWTExpiredError} If the 'exp' claim expired.
  * @throws {JWTNotYetValidError} If the 'nbf' claim is not yet valid.
  * @throws {JWTRequiredClaimMissingError} If a required claim ('exp' or 'nbf') is missing.
  */
 function validateClaims(payload: JWTPayload, options?: JWTOptions): void {
+    assertNumericDateClaims(payload);
+
     if (options?.validateExp) {
-        if (payload.exp) {
-            const currentTimestamp = Math.floor(Date.now() / 1000);
+        if (payload.exp !== undefined) {
+            const currentTimestamp = now();
             const effectiveExpiry = payload.exp + (options?.clockSkewLeewaySeconds || 0);
 
-            if (currentTimestamp > effectiveExpiry) {
+            // RFC 7519 section 4.1.4: the JWT must not be accepted on or after the expiration time.
+            if (currentTimestamp >= effectiveExpiry) {
                 throw new JWTExpiredError();
             }
         } else {
@@ -204,8 +234,8 @@ function validateClaims(payload: JWTPayload, options?: JWTOptions): void {
     }
 
     if (options?.validateNbf) {
-        if (payload.nbf) {
-            const currentTimestamp = Math.floor(Date.now() / 1000);
+        if (payload.nbf !== undefined) {
+            const currentTimestamp = now();
             const effectiveNotBefore = payload.nbf - (options?.clockSkewLeewaySeconds || 0);
 
             if (currentTimestamp < effectiveNotBefore) {
@@ -240,7 +270,7 @@ export async function verify(key: CryptoKey, data: string, signature: string, op
         case "RSA-PSS":
             return await verifyWithRSAPSS(key, data, signature, options);
         default:
-            throw new Error("Unsupported algorithm");
+            throw new JWTUnsupportedAlgorithmError("Unsupported algorithm");
     }
 }
 
@@ -253,11 +283,10 @@ export async function verify(key: CryptoKey, data: string, signature: string, op
  */
 export function unsafeParseJWT(jwt: string): JWTPayload {
     try {
-        const jwtParts = validateParts(jwt);
-        const payload = JSON.parse(textDecode(decodeBase64Url(jwtParts[1])));
-        return payload;
-    } catch (_error) {
-        throw new JWTParseError("Invalid JWT format or malformed payload");
+        const jwtParts = validateParts(jwt, false);
+        return parseJSONPart(jwtParts[1], "payload") as JWTPayload;
+    } catch (error) {
+        throw new JWTParseError("Invalid JWT format or malformed payload", { cause: error });
     }
 }
 
@@ -270,10 +299,9 @@ export function unsafeParseJWT(jwt: string): JWTPayload {
  */
 export function unsafeParseJOSEHeader(jwt: string): JOSEHeader {
     try {
-        const jwtParts = validateParts(jwt);
-        const payload = JSON.parse(textDecode(decodeBase64Url(jwtParts[0])));
-        return payload;
-    } catch (_error) {
-        throw new JWTParseError("Invalid JWT format or malformed header");
+        const jwtParts = validateParts(jwt, false);
+        return parseJSONPart(jwtParts[0], "header") as JOSEHeader;
+    } catch (error) {
+        throw new JWTParseError("Invalid JWT format or malformed header", { cause: error });
     }
 }

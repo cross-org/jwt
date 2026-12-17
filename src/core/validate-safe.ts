@@ -3,7 +3,7 @@ import { unsafeParseJOSEHeader, unsafeParseJWT, validateJWT } from "./validate.t
 import { err, ok, type Result } from "../types/result.ts";
 import type { JOSEHeader, JWTPayload } from "../types/claims.ts";
 import type { JWTOptions } from "../types/options.ts";
-import type { JWTError } from "../errors/index.ts";
+import { type JWTError, toJWTError } from "../errors/index.ts";
 
 /**
  * Safely validates a JWT and returns a Result type instead of throwing.
@@ -28,7 +28,7 @@ export async function validateJWTSafe(
         }
         return ok(payload);
     } catch (error) {
-        return err(error as JWTError);
+        return err(toJWTError(error));
     }
 }
 
@@ -42,7 +42,7 @@ export function unsafeParseJWTSafe(jwt: string): Result<JWTPayload, JWTError> {
         const payload = unsafeParseJWT(jwt);
         return ok(payload);
     } catch (error) {
-        return err(error as JWTError);
+        return err(toJWTError(error));
     }
 }
 
@@ -56,6 +56,6 @@ export function unsafeParseJOSEHeaderSafe(jwt: string): Result<JOSEHeader, JWTEr
         const header = unsafeParseJOSEHeader(jwt);
         return ok(header);
     } catch (error) {
-        return err(error as JWTError);
+        return err(toJWTError(error));
     }
 }
