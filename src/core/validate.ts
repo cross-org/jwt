@@ -3,6 +3,7 @@ import { simpleMerge } from "@cross/deepmerge";
 import {
     JWTExpiredError,
     JWTFormatError,
+    JWTInvalidHeaderError,
     JWTNotYetValidError,
     JWTParseError,
     JWTRequiredClaimMissingError,
@@ -66,7 +67,8 @@ export async function validateJWT(jwt: string, key: false, options?: JWTOptions)
  * @throws {JWTExpiredError} If the JWT has expired (and expiration validation is enabled).
  * @throws {JWTNotYetValidError} If the JWT is not yet valid based on its 'nbf' claim (and 'nbf' validation is enabled).
  * @throws {JWTRequiredClaimMissingError} If the 'exp' or 'nbf' claims are missing (and validation is enabled).
- * @throws {JWTParseError} If the JWT payload is not valid UTF-8 encoded JSON object.
+ * @throws {JWTParseError} If the JWT header or payload is not a valid UTF-8 encoded JSON object.
+ * @throws {JWTInvalidHeaderError} If the header's `alg` does not match the key, it contains `crit`, or `typ` is unexpected.
  */
 export async function validateJWT(
     jwt: string,
@@ -78,6 +80,9 @@ export async function validateJWT(
     const jwtParts = validateParts(jwt, true);
 
     const { algorithm, key: processedKey } = await processKey(key, options);
+
+    const header = parseJSONPart(jwtParts[0], "header") as JOSEHeader;
+    validateHeader(header, algorithm, options);
 
     const unsignedData = `${jwtParts[0]}.${jwtParts[1]}`;
     const signature = jwtParts[2];
@@ -160,6 +165,49 @@ function parseJSONPart(part: string, partName: "header" | "payload"): Record<str
     }
     return parsed;
 }
+/**
+ * Validates the JOSE header against the verification algorithm and options (RFC 7515 section 5.2, RFC 8725).
+ *
+ * @param {JOSEHeader} header - The decoded JOSE header.
+ * @param {string} algorithm - The algorithm of the verification key ("none" for unsecured JWTs).
+ * @param {JWTOptions} [options] - Validation options.
+ * @throws {JWTInvalidHeaderError} If the header is not acceptable.
+ */
+function validateHeader(header: JOSEHeader, algorithm: string, options?: JWTOptions): void {
+    if (typeof header.alg !== "string") {
+        throw new JWTInvalidHeaderError("Missing or invalid 'alg' header.");
+    }
+
+    // The algorithm is always taken from the key; the header must agree with it. Unsecured
+    // validation (key `false`) keeps accepting any 'alg' for backwards compatibility.
+    if (algorithm !== "none" && header.alg !== algorithm) {
+        throw new JWTInvalidHeaderError(
+            `JWT 'alg' header '${header.alg}' does not match the key algorithm '${algorithm}'.`,
+        );
+    }
+
+    // No JOSE extensions are supported, so any critical extension must be rejected (RFC 7515 section 4.1.11).
+    if ("crit" in header) {
+        throw new JWTInvalidHeaderError("Unsupported 'crit' header: no critical extensions are supported.");
+    }
+
+    if (options?.typ !== undefined) {
+        if (typeof header.typ !== "string" || normalizeTyp(header.typ) !== normalizeTyp(options.typ)) {
+            throw new JWTInvalidHeaderError(`Unexpected 'typ' header, expected '${options.typ}'.`);
+        }
+    }
+}
+
+/**
+ * Normalizes a media type for comparison: lowercases it and removes an "application/" prefix when the
+ * remainder contains no further "/" (RFC 7515 section 4.1.9).
+ */
+function normalizeTyp(typ: string): string {
+    const lower = typ.toLowerCase();
+    const withoutPrefix = lower.startsWith("application/") ? lower.slice("application/".length) : lower;
+    return withoutPrefix.includes("/") ? lower : withoutPrefix;
+}
+
 /**
  * Validates the 'exp' and 'nbf' claims of a JWT payload (if validation is enabled in options).
  *

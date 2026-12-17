@@ -89,7 +89,8 @@ export async function signJWT(payload: JWTPayload, key: false, options?: JWTOpti
  * @param {JWTOptions} [options] - Options to customize JWT creation (optional).
  * @returns {Promise<string>} A promise resolving to the encoded JWT string.
  * @throws {JWTUnsupportedAlgorithmError} If the key algorithm is not supported.
- * @throws {JWTAmbiguousClaimError} if user supplies both expiresIn/notBefore options and exp/nbf as raw claim in payload.
+ * @throws {JWTAmbiguousClaimError} if user supplies both expiresIn/notBefore options and exp/nbf as raw claim in payload,
+ * or an `alg` in additionalHeaderClaims that differs from the key's algorithm.
  * @throws {JWTValidationError} If validation is enabled and there are issues with the 'exp' or 'nbf' claims.
  * @throws {JWTRequiredClaimMissingError} If validation is enabled and the 'exp' or 'nbf' claims are missing.
  * @throws {JWTFormatError} If the payload is not an object, or a duration option is malformed.
@@ -128,7 +129,12 @@ export async function signJWT(
 
     const header: JOSEHeader = { alg: algorithm, typ: "JWT" };
     if (options?.additionalHeaderClaims !== undefined) {
-        Object.assign(header, options.additionalHeaderClaims);
+        const extraAlg = options.additionalHeaderClaims.alg;
+        if (extraAlg !== undefined && extraAlg !== algorithm) {
+            // The alg header must describe the actual signature, otherwise verifiers may be misled.
+            throw new JWTAmbiguousClaimError("alg");
+        }
+        Object.assign(header, options.additionalHeaderClaims, { alg: algorithm });
     }
 
     const encodedHeader = encodeBase64Url(textEncode(JSON.stringify(header)));

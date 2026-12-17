@@ -16,6 +16,7 @@ export {
     JWTAmbiguousClaimError,
     JWTExpiredError,
     JWTFormatError,
+    JWTInvalidHeaderError,
     JWTNotYetValidError,
     JWTParseError,
     JWTRequiredClaimMissingError,

@@ -45,8 +45,15 @@ export interface JWTOptions {
 
     /**
      * Additional claims to include as part of the JWT's JOSE header.
+     * The `alg` header is always set from the signing key and cannot be overridden.
      */
     additionalHeaderClaims?: JOSEHeader;
+
+    /**
+     * Expected `typ` header value when validating (e.g. "JWT" or "at+jwt"). Compared case-insensitively;
+     * an "application/" prefix is ignored, as allowed by RFC 7515 section 4.1.9. Not checked when omitted.
+     */
+    typ?: string;
 }
 
 /**

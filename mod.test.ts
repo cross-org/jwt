@@ -156,18 +156,16 @@ test("signJWT() supports additional header claims", async () => {
     assertEquals(unsafeHeader, expectedHeader);
 });
 
-test("validateJWT() ignores the `alg` header claim", async () => {
+test("signJWT() refuses to override the `alg` header claim", async () => {
     const algorithm: SupportedKeyPairAlgorithms = "RS256";
-    const { privateKey, publicKey } = await generateKeyPair(algorithm);
-    const payload = { foo: "bar", baz: 42 };
-    const jwtString = await signJWT(payload, privateKey, {
-        algorithm: algorithm,
-        additionalHeaderClaims: { alg: "none" }, // Note the algorithm mismatch
-    });
-
-    // Should use the algorithm present in the public key, not the algorithm claimed by the JWT.
-    const decodedPayload = await validateJWT(jwtString, publicKey);
-    assertEquals(decodedPayload, { ...payload, iat: decodedPayload.iat });
+    const { privateKey } = await generateKeyPair(algorithm);
+    await assertRejects(
+        () => signJWT({ foo: "bar" }, privateKey, { algorithm, additionalHeaderClaims: { alg: "none" } }),
+        JWTAmbiguousClaimError,
+    );
+    // Repeating the actual algorithm is harmless and allowed.
+    const jwt = await signJWT({ foo: "bar" }, privateKey, { additionalHeaderClaims: { alg: algorithm } });
+    assertEquals(unsafeParseJOSEHeader(jwt).alg, algorithm);
 });
 
 test("validateJWT() throws JWTValidationError on stripped token", async () => {
