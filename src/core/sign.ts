@@ -3,11 +3,13 @@ import { simpleMerge } from "@cross/deepmerge";
 import {
     JWTAlgorithmMismatchError,
     JWTAmbiguousClaimError,
+    JWTFormatError,
     JWTRequiredClaimMissingError,
     JWTUnsupportedAlgorithmError,
     JWTValidationError,
 } from "../errors/index.ts";
 import { detectAlgorithm } from "../utils/index.ts";
+import { assertNumericDateClaims, isJSONObject, now } from "../utils/claims.ts";
 import { algorithmMapping, defaultOptions } from "../types/options.ts";
 import type { JWTOptions } from "../types/options.ts";
 import { encodeBase64Url, textEncode } from "../utils/encoding.ts";
@@ -26,12 +28,12 @@ import type { JOSEHeader, JWTPayload } from "../types/claims.ts";
  *
  * @param {string} durationStr - The duration string to parse.
  * @returns {number} The duration in seconds.
- * @throws {Error} If the duration string is invalid.
+ * @throws {JWTFormatError} If the duration string is invalid.
  */
 function parseDuration(durationStr: string): number {
-    const match = durationStr.match(/^(\d+)([dhms])$/);
+    const match = typeof durationStr === "string" ? durationStr.match(/^(\d+)([dhms])$/) : null;
     if (!match) {
-        throw new Error(`Invalid duration format: ${durationStr}`);
+        throw new JWTFormatError(`Invalid duration format: ${durationStr}`);
     }
 
     const amount = parseInt(match[1], 10);
@@ -48,7 +50,7 @@ function parseDuration(durationStr: string): number {
             return amount;
     }
     // This line should never be reached due to the regex and switch cases
-    throw new Error("Unexpected error in duration parsing");
+    throw new JWTFormatError("Unexpected error in duration parsing");
 }
 
 /**
@@ -93,29 +95,36 @@ export async function signJWT(payload: JWTPayload, key: false, options?: JWTOpti
  * @throws {JWTAmbiguousClaimError} if user supplies both expiresIn/notBefore options and exp/nbf as raw claim in payload.
  * @throws {JWTValidationError} If validation is enabled and there are issues with the 'exp' or 'nbf' claims.
  * @throws {JWTRequiredClaimMissingError} If validation is enabled and the 'exp' or 'nbf' claims are missing.
+ * @throws {JWTFormatError} If the payload is not an object, or a duration option is malformed.
  */
 export async function signJWT(
     payload: JWTPayload,
     key: CryptoKey | string | false,
     options?: JWTOptions,
 ): Promise<string> {
+    if (!isJSONObject(payload)) {
+        throw new JWTFormatError("Invalid JWT payload: must be an object");
+    }
+    // Work on a shallow copy so that the caller's payload object is never mutated.
+    payload = { ...payload };
+
     options = simpleMerge(defaultOptions, options);
     const { algorithm, key: processedKey } = await processKey(key, options);
 
     if (options?.expiresIn) {
-        if (options?.expiresIn && payload?.exp) {
+        if (payload.exp !== undefined) {
             throw new JWTAmbiguousClaimError("exp");
         }
 
-        payload.exp = Math.floor(Date.now() / 1000) + parseDuration(options.expiresIn);
+        payload.exp = now() + parseDuration(options.expiresIn);
     }
 
     if (options?.notBefore) {
-        if (options?.notBefore && payload?.nbf) {
+        if (payload.nbf !== undefined) {
             throw new JWTAmbiguousClaimError("nbf");
         }
 
-        payload.nbf = Math.floor(Date.now() / 1000) + parseDuration(options.notBefore);
+        payload.nbf = now() + parseDuration(options.notBefore);
     }
 
     validateClaims(payload, options);
@@ -128,9 +137,17 @@ export async function signJWT(
     const encodedHeader = encodeBase64Url(textEncode(JSON.stringify(header)));
     const encodedPayload = encodeBase64Url(textEncode(JSON.stringify(payload)));
 
-    const signature = algorithm === "none"
-        ? ""
-        : await sign(processedKey as CryptoKey, `${encodedHeader}.${encodedPayload}`, options);
+    let signature = "";
+    if (algorithm !== "none") {
+        try {
+            signature = await sign(processedKey as CryptoKey, `${encodedHeader}.${encodedPayload}`, options);
+        } catch (error) {
+            if (error instanceof JWTUnsupportedAlgorithmError) {
+                throw error;
+            }
+            throw new JWTValidationError("JWT signing failed.", { cause: error });
+        }
+    }
 
     return `${encodedHeader}.${encodedPayload}.${signature}`;
 }
@@ -183,17 +200,19 @@ async function processKey(
  *
  * @param {JWTPayload} payload - The JWT payload to validate.
  * @param {JWTOptions} [options] - Options for JWT creation.
- * @throws {JWTValidationError} If the 'exp' or 'nbf' claim is invalid.
+ * @throws {JWTValidationError} If the 'exp' or 'nbf' claim is invalid, or a time-based claim is not a number.
  * @throws {JWTRequiredClaimMissingError} If a required claim ('exp' or 'nbf') is missing.
  */
 function validateClaims(payload: JWTPayload, options?: JWTOptions): void {
-    if (options?.setIat && !payload.iat) {
-        payload.iat = Math.floor(Date.now() / 1000);
+    if (options?.setIat && payload.iat === undefined) {
+        payload.iat = now();
     }
 
+    assertNumericDateClaims(payload);
+
     if (options?.validateExp) {
-        if (payload.exp) {
-            const currentTimestamp = Math.floor(Date.now() / 1000);
+        if (payload.exp !== undefined) {
+            const currentTimestamp = now();
             if (currentTimestamp >= payload.exp) {
                 throw new JWTValidationError("JWT 'exp' claim cannot be in the past.");
             }
@@ -203,8 +222,8 @@ function validateClaims(payload: JWTPayload, options?: JWTOptions): void {
     }
 
     if (options?.validateNbf) {
-        if (payload.nbf) {
-            const currentTimestamp = Math.floor(Date.now() / 1000);
+        if (payload.nbf !== undefined) {
+            const currentTimestamp = now();
             if (currentTimestamp > payload.nbf) {
                 throw new JWTValidationError("JWT 'nbf' claim cannot be in the past.");
             }
@@ -236,6 +255,6 @@ export async function sign(key: CryptoKey, data: string, options?: JWTOptions) {
         case "RSA-PSS":
             return await signWithRSAPSS(key, data, options);
         default:
-            throw new Error("Unsupported algorithm");
+            throw new JWTUnsupportedAlgorithmError("Unsupported algorithm");
     }
 }

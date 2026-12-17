@@ -4,12 +4,16 @@ on:
     pull_request:
         branches: [main]
 
+permissions:
+    contents: read
+
 jobs:
     deno_ci:
-        uses: cross-org/workflows/.github/workflows/deno-ci.yml@main
+        # Pinned to a commit SHA (cross-org/workflows main) so upstream changes are reviewed before they run here.
+        uses: cross-org/workflows/.github/workflows/deno-ci.yml@42538c5503ed820004c5f18f399a5dae42698982
         with:
             entrypoint: mod.ts
     bun_ci:
-        uses: cross-org/workflows/.github/workflows/bun-ci.yml@main
+        uses: cross-org/workflows/.github/workflows/bun-ci.yml@42538c5503ed820004c5f18f399a5dae42698982
         with:
             jsr_dependencies: "@cross/deepmerge @cross/fs @cross/test @std/assert @std/encoding"

@@ -10,4 +10,5 @@ jobs:
         permissions:
             contents: read
             id-token: write
-        uses: cross-org/workflows/.github/workflows/jsr-publish.yml@main
+        # Pinned to a commit SHA (cross-org/workflows main): this job holds an OIDC token that can publish to JSR.
+        uses: cross-org/workflows/.github/workflows/jsr-publish.yml@42538c5503ed820004c5f18f399a5dae42698982

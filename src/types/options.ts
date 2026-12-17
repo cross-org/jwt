@@ -61,8 +61,9 @@ export const defaultOptions: JWTOptions = {
 
 /**
  * Mapping of library supported algorithms.
+ * Deeply frozen: callers must copy an entry before adding parameters to it.
  */
-export const algorithmMapping = {
+export const algorithmMapping = deepFreeze({
     // HMAC
     HS256: {
         name: "HMAC",
@@ -117,4 +118,14 @@ export const algorithmMapping = {
     none: {
         name: "none",
     },
-};
+});
+
+/**
+ * Freezes an object and its direct object-valued properties.
+ */
+function deepFreeze<T extends Record<string, object>>(obj: T): Readonly<T> {
+    for (const value of Object.values(obj)) {
+        Object.freeze(value);
+    }
+    return Object.freeze(obj);
+}

@@ -1,0 +1,112 @@
+{
+  "version": "5",
+  "specifiers": {
+    "jsr:@check/deps@*": "0.7.7",
+    "jsr:@cross/deepmerge@1": "1.0.1",
+    "jsr:@cross/dir@^1.1.0": "1.3.2",
+    "jsr:@cross/env@1": "1.0.3",
+    "jsr:@cross/fs@~0.1.11": "0.1.14",
+    "jsr:@cross/runtime@1": "1.0.0",
+    "jsr:@cross/runtime@1.0": "1.0.0",
+    "jsr:@cross/test@^0.0.14": "0.0.14",
+    "jsr:@cross/utils@0.16": "0.16.0",
+    "jsr:@std/assert@^1.0.11": "1.0.19",
+    "jsr:@std/encoding@^1.0.7": "1.0.11",
+    "jsr:@std/internal@^1.0.12": "1.0.14",
+    "jsr:@std/internal@^1.0.14": "1.0.14",
+    "jsr:@std/jsonc@^1.0.1": "1.0.3",
+    "jsr:@std/path@^1.0.8": "1.1.6",
+    "jsr:@std/path@~1.0.0-rc.2": "1.0.9",
+    "jsr:@std/semver@^1.0.3": "1.0.8"
+  },
+  "jsr": {
+    "@check/deps@0.7.7": {
+      "integrity": "c35d15ef5c9304ade37af482abde7432fcd632dabf7dbd9626da88e62e632b6b",
+      "dependencies": [
+        "jsr:@cross/utils",
+        "jsr:@std/jsonc",
+        "jsr:@std/path@~1.0.0-rc.2",
+        "jsr:@std/semver"
+      ]
+    },
+    "@cross/deepmerge@1.0.1": {
+      "integrity": "7a224229f1a463087d62cef8729d26263ed4f5e3c2f2bfec64fc0a16a9dbc754"
+    },
+    "@cross/dir@1.3.2": {
+      "integrity": "e724d0d77e0c027a3ce3532372612a8bdf8c9466c466532a64ede17c415071ef",
+      "dependencies": [
+        "jsr:@cross/env",
+        "jsr:@cross/runtime@1",
+        "jsr:@cross/utils"
+      ]
+    },
+    "@cross/env@1.0.3": {
+      "integrity": "218d2dd68bec55cf047d1670a8bddc304b9c011a8ad22e647afa916bb796c8b4",
+      "dependencies": [
+        "jsr:@cross/deepmerge",
+        "jsr:@cross/runtime@1"
+      ]
+    },
+    "@cross/fs@0.1.14": {
+      "integrity": "d59c53ef26e02d1d0369b0bcf1d01dbac89ef2fbc938c00ae9d8e7ed281ae96b",
+      "dependencies": [
+        "jsr:@cross/dir",
+        "jsr:@cross/env",
+        "jsr:@cross/runtime@1",
+        "jsr:@std/path@^1.0.8"
+      ]
+    },
+    "@cross/runtime@1.0.0": {
+      "integrity": "dddecdf99182df13d50279d1e473f715e83d41961c5c22edd7bb0c4c3cf8a76a"
+    },
+    "@cross/test@0.0.14": {
+      "integrity": "3af2cf23e39f97156d21da4b21373407735343493e333f33eaeceedce511a7f9",
+      "dependencies": [
+        "jsr:@cross/runtime@1.0"
+      ]
+    },
+    "@cross/utils@0.16.0": {
+      "integrity": "c6333cafd9be41a04c449655120989b8f3601322f7344db30f9d00eef7bc942f",
+      "dependencies": [
+        "jsr:@cross/fs",
+        "jsr:@cross/runtime@1"
+      ]
+    },
+    "@std/assert@1.0.19": {
+      "integrity": "eaada96ee120cb980bc47e040f82814d786fe8162ecc53c91d8df60b8755991e",
+      "dependencies": [
+        "jsr:@std/internal@^1.0.12"
+      ]
+    },
+    "@std/encoding@1.0.11": {
+      "integrity": "e7cef2f0b3153bccc17431e7c864a1de03a4b6d9647389c43e08aaa775d37385"
+    },
+    "@std/internal@1.0.14": {
+      "integrity": "291516b3d4c35024d6ffbc0a9df5bf4c64116e05b50012cf846710152d2ffdf7"
+    },
+    "@std/jsonc@1.0.3": {
+      "integrity": "9a4bb168c6b64e8e89944e45f96390a6e6e6865f59f02f0a70b24653911f2d64"
+    },
+    "@std/path@1.0.9": {
+      "integrity": "260a49f11edd3db93dd38350bf9cd1b4d1366afa98e81b86167b4e3dd750129e"
+    },
+    "@std/path@1.1.6": {
+      "integrity": "c68485c2a4dfbb5ae3cc74fae4e8c4e5d874cf8a8ed12927917235c758b46cbe",
+      "dependencies": [
+        "jsr:@std/internal@^1.0.14"
+      ]
+    },
+    "@std/semver@1.0.8": {
+      "integrity": "dc830e8b8b6a380c895d53fbfd1258dc253704ca57bbe1629ac65fd7830179b7"
+    }
+  },
+  "workspace": {
+    "dependencies": [
+      "jsr:@cross/deepmerge@1",
+      "jsr:@cross/fs@~0.1.11",
+      "jsr:@cross/test@^0.0.14",
+      "jsr:@std/assert@^1.0.11",
+      "jsr:@std/encoding@^1.0.7"
+    ]
+  }
+}

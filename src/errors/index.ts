@@ -7,9 +7,10 @@ export class JWTFormatError extends Error {
     /**
      * Creates a new JWTFormatError.
      * @param message - A descriptive message about the formatting issue.
+     * @param options - Optional error options, such as the underlying `cause`.
      */
-    constructor(message: string) {
-        super(message);
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
         this.name = "JWTFormatError";
     }
 }
@@ -21,9 +22,10 @@ export class JWTUnsupportedAlgorithmError extends Error {
     /**
      * Creates a new JWTUnsupportedAlgorithmError.
      * @param message - A descriptive message about the issue.
+     * @param options - Optional error options, such as the underlying `cause`.
      */
-    constructor(message: string) {
-        super(message);
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
         this.name = "JWTUnsupportedAlgorithmError";
     }
 }
@@ -35,9 +37,10 @@ export class JWTAlgorithmMismatchError extends Error {
     /**
      * Creates a new JWTAlgorithmMismatchError.
      * @param message - A descriptive message about the issue.
+     * @param options - Optional error options, such as the underlying `cause`.
      */
-    constructor(message: string) {
-        super(message);
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
         this.name = "JWTAlgorithmMismatchError";
     }
 }
@@ -49,9 +52,10 @@ export class JWTValidationError extends Error {
     /**
      * Creates a new JWTValidationError.
      * @param message - A descriptive message about the validation failure.
+     * @param options - Optional error options, such as the underlying `cause`.
      */
-    constructor(message: string) {
-        super(message);
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
         this.name = "JWTValidationError";
     }
 }
@@ -125,9 +129,10 @@ export class JWTParseError extends Error {
     /**
      * Creates a new JWTParseError.
      * @param message - A descriptive message about the parsing failure.
+     * @param options - Optional error options, such as the underlying `cause`.
      */
-    constructor(message: string) {
-        super(message);
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
         this.name = "JWTParseError";
     }
 }
@@ -146,3 +151,27 @@ export type JWTError =
     | JWTAmbiguousClaimError
     | JWTRequiredOptionMissingError
     | JWTParseError;
+
+/**
+ * Returns true if the value is one of the library's JWT error types.
+ * @internal
+ */
+export function isJWTError(error: unknown): error is JWTError {
+    return error instanceof JWTFormatError ||
+        error instanceof JWTUnsupportedAlgorithmError ||
+        error instanceof JWTAlgorithmMismatchError ||
+        error instanceof JWTValidationError ||
+        error instanceof JWTParseError;
+}
+
+/**
+ * Normalizes any thrown value into a JWTError, wrapping unexpected errors so that callers
+ * (notably the `*Safe` variants) only ever see the documented error types.
+ * @internal
+ */
+export function toJWTError(error: unknown): JWTError {
+    if (isJWTError(error)) {
+        return error;
+    }
+    return new JWTValidationError("Unexpected error during JWT operation.", { cause: error });
+}

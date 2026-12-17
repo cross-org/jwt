@@ -4,6 +4,7 @@ import { generateKey, generateKeyPair, signJWT, unsafeParseJOSEHeader, unsafePar
 import { JWTAmbiguousClaimError, JWTFormatError, JWTValidationError } from "./src/errors/index.ts";
 import type { SupportedKeyAlgorithms, SupportedKeyPairAlgorithms } from "./src/crypto/keys.ts";
 import type { JOSEHeader } from "./mod.ts";
+import { encodeBase64Url } from "@std/encoding/base64url";
 
 test("signJWT() and validateJWT() with HMAC algorithms", async () => {
     for (const algorithm of ["HS256", "HS384", "HS512"]) {
@@ -85,10 +86,14 @@ test("validateJWT() throws JWTValidationError on tampered payload ", async () =>
     let jwtString = await signJWT(payload, secret);
     const parts = jwtString.split(".");
 
-    // Tamper with the payload
-    const tamperedPayload = parts[1].slice(0, -2);
+    // Tamper with the payload, keeping it validly encoded so that signature verification is what fails
+    const tamperedPayload = encodeBase64Url(new TextEncoder().encode(JSON.stringify({ foo: "baz" })));
     jwtString = [parts[0], tamperedPayload, parts[2]].join(".");
     await assertRejects(() => validateJWT(jwtString, secret), JWTValidationError);
+
+    // Truncating the payload leaves non-canonical base64url, which is rejected before verification
+    const truncatedPayload = parts[1].slice(0, -2);
+    await assertRejects(() => validateJWT([parts[0], truncatedPayload, parts[2]].join("."), secret), JWTFormatError);
 });
 
 // Tests for JWTAmbiguousClaimError
@@ -143,8 +148,10 @@ test("signJWT() supports additional header claims", async () => {
     const unsafePayload = unsafeParseJWT(jwtString);
     const decodedPayload = await validateJWT(jwtString, publicKey, { algorithm });
 
-    assertEquals(unsafePayload, payload);
-    assertEquals(decodedPayload, payload);
+    // signJWT adds 'iat' to the signed token (but not to the caller's payload object)
+    const expectedPayload = { ...payload, iat: decodedPayload.iat };
+    assertEquals(unsafePayload, expectedPayload);
+    assertEquals(decodedPayload, expectedPayload);
     const expectedHeader: JOSEHeader = { alg: algorithm, typ: "JOSE", kid: "abc123", someOther: [1, 2, 3] };
     assertEquals(unsafeHeader, expectedHeader);
 });
@@ -160,7 +167,7 @@ test("validateJWT() ignores the `alg` header claim", async () => {
 
     // Should use the algorithm present in the public key, not the algorithm claimed by the JWT.
     const decodedPayload = await validateJWT(jwtString, publicKey);
-    assertEquals(decodedPayload, payload);
+    assertEquals(decodedPayload, { ...payload, iat: decodedPayload.iat });
 });
 
 test("validateJWT() throws JWTValidationError on stripped token", async () => {

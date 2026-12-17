@@ -3,7 +3,7 @@ import { signJWT } from "./sign.ts";
 import { err, ok, type Result } from "../types/result.ts";
 import type { JWTPayload } from "../types/claims.ts";
 import type { JWTOptions } from "../types/options.ts";
-import type { JWTError } from "../errors/index.ts";
+import { type JWTError, toJWTError } from "../errors/index.ts";
 
 /**
  * Safely signs a JWT payload and returns a Result type instead of throwing.
@@ -28,6 +28,6 @@ export async function signJWTSafe(
         }
         return ok(jwt);
     } catch (error) {
-        return err(error as JWTError);
+        return err(toJWTError(error));
     }
 }
