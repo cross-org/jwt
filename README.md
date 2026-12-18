@@ -2,6 +2,7 @@
 
 [![JSR Version](https://jsr.io/badges/@cross/jwt)](https://jsr.io/@cross/jwt)
 [![JSR Score](https://jsr.io/badges/@cross/jwt/score)](https://jsr.io/@cross/jwt/score)
+[![npm Version](https://img.shields.io/npm/v/cross-jwt)](https://www.npmjs.com/package/cross-jwt)
 
 A versatile JSON Web Token (JWT) library for Deno, Bun, and Node.js providing cross-runtime compatibility.
 
@@ -24,16 +25,26 @@ Part of the @cross suite - check out our growing collection of cross-runtime too
 
 ## Installation
 
+The package is published to JSR as `@cross/jwt` and to npm as `cross-jwt`; both contain the same code and version.
+
 ```bash
-# For Deno
+# Deno (JSR)
 deno add jsr:@cross/jwt
 
-# For Bun
-bunx jsr add @cross/jwt
+# Node.js (npm), requires Node.js 22 or later
+npm install cross-jwt
 
-# For Node.js
-npx jsr add @cross/jwt
+# Bun (npm or JSR)
+bun add cross-jwt
+bunx jsr add @cross/jwt
 ```
+
+```javascript
+import { signJWT, validateJWT } from "@cross/jwt"; // JSR
+import { signJWT, validateJWT } from "cross-jwt"; // npm (CommonJS `require("cross-jwt")` works too)
+```
+
+The examples below import from `@cross/jwt`; with the npm package, import from `cross-jwt` instead.
 
 > **Upgrading from 1.x?** Version 2.0 checks `exp`/`nbf` by default and requires `allowUnsecured` for unsecured JWTs.
 > See [MIGRATION.md](MIGRATION.md).
