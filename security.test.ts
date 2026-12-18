@@ -357,3 +357,30 @@ test("signJWT() with key false refuses a conflicting algorithm option", async ()
     assertEquals(unsafeParseJOSEHeader(jwt).alg, "none");
     assert(jwt.endsWith("."));
 });
+
+test("validateJWT() rejects a non-numeric clockSkewLeewaySeconds instead of skipping the exp check", async () => {
+    const expired = await forgePayload({ exp: nowSeconds() - 3600 });
+    for (const leeway of ["60", NaN, Infinity, -1]) {
+        const options = { clockSkewLeewaySeconds: leeway as unknown as number };
+        await assertRejects(() => validateJWT(expired, secret, options), JWTValidationError, "clockSkewLeewaySeconds");
+    }
+    // Explicitly unset leeway behaves as 0.
+    const valid = await forgePayload({ exp: nowSeconds() + 3600 });
+    const unset = { clockSkewLeewaySeconds: null as unknown as number };
+    assertEquals(typeof (await validateJWT(valid, secret, unset)).exp, "number");
+});
+
+test("validateJWT() rejects a non-finite or negative numeric maxTokenAge", async () => {
+    const jwt = await forgePayload({ iat: nowSeconds() });
+    for (const maxTokenAge of [NaN, Infinity, -5]) {
+        await assertRejects(() => validateJWT(jwt, secret, { maxTokenAge }), JWTValidationError, "maxTokenAge");
+    }
+});
+
+test("key false ignores an empty algorithm option, like other keys do", async () => {
+    for (const algorithm of ["", null, undefined]) {
+        const options = { algorithm: algorithm as unknown as string };
+        const jwt = await signJWT({ a: 1 }, false, options);
+        assertEquals((await validateJWT(jwt, false, { ...options, allowUnsecured: true })).a, 1);
+    }
+});

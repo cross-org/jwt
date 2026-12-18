@@ -25,6 +25,10 @@ without `exp` throws `JWTRequiredClaimMissingError`.
   `unsafeParseJWT(jwt)` instead. It does not verify the signature, so only use the result for non-security purposes, or
   validate the signature first.
 
+`clockSkewLeewaySeconds` and a numeric `maxTokenAge` must now be non-negative finite numbers; anything else (for example
+the string `"60"` read from an environment variable) throws `JWTValidationError`. In 1.x a string leeway silently
+disabled the expiry check.
+
 ## 2. Unsecured JWTs require `allowUnsecured: true`
 
 Validating with key `false` used to accept any token without checking a signature. This is easy to reach by accident,

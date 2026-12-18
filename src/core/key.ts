@@ -20,7 +20,8 @@ export async function processKey(
     let algorithm: string | null;
 
     if (key === false) {
-        if (options?.algorithm !== undefined && options.algorithm !== "none") {
+        // Same "not set" rule as for other keys below: any falsy algorithm option is ignored.
+        if (options?.algorithm && options.algorithm !== "none") {
             throw new JWTAlgorithmMismatchError(
                 `Incompatible algorithm '${options.algorithm}' for an unsecured JWT (key 'false').`,
             );

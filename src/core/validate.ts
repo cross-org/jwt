@@ -287,7 +287,12 @@ function normalizeTyp(typ: string): string {
 function validateClaims(payload: JWTPayload, options?: JWTOptions): void {
     assertNumericDateClaims(payload);
 
-    const leeway = options?.clockSkewLeewaySeconds || 0;
+    const leeway = options?.clockSkewLeewaySeconds ?? 0;
+    // Guard against untyped configuration such as a string from an environment variable: "60" would turn
+    // `exp + leeway` into string concatenation and silently disable the expiry check.
+    if (typeof leeway !== "number" || !Number.isFinite(leeway) || leeway < 0) {
+        throw new JWTValidationError("Invalid 'clockSkewLeewaySeconds' option: must be a non-negative finite number.");
+    }
 
     // 'exp' and 'nbf' are always checked when present (RFC 7519 sections 4.1.4 and 4.1.5).
     // The validateExp / validateNbf options additionally make the claims required.
@@ -348,6 +353,9 @@ function validateClaims(payload: JWTPayload, options?: JWTOptions): void {
         const maxAge = typeof options.maxTokenAge === "number"
             ? options.maxTokenAge
             : parseDuration(options.maxTokenAge);
+        if (!Number.isFinite(maxAge) || maxAge < 0) {
+            throw new JWTValidationError("Invalid 'maxTokenAge' option: must be a non-negative finite number.");
+        }
         if (payload.iat === undefined) {
             throw new JWTRequiredClaimMissingError("iat");
         }
