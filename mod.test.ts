@@ -10,7 +10,7 @@ import {
     unsafeParseJWT,
     validateJWT,
 } from "./mod.ts";
-import { JWTAmbiguousClaimError, JWTFormatError, JWTValidationError } from "./src/errors/index.ts";
+import { JWTAmbiguousClaimError, JWTFormatError, JWTNotYetValidError, JWTValidationError } from "./src/errors/index.ts";
 import type { SupportedKeyAlgorithms, SupportedKeyPairAlgorithms } from "./src/crypto/keys.ts";
 import type { JOSEHeader } from "./mod.ts";
 import { encodeBase64Url } from "@std/encoding/base64url";
@@ -161,7 +161,13 @@ test("signJWT() works with 'notBefore' only", async () => {
     const payload = { foo: "bar" };
 
     const jwt = await signJWT(payload, secret, { notBefore: "5m" });
-    const decoded = await validateJWT(jwt, secret);
+    assertEquals(typeof unsafeParseJWT(jwt).nbf, "number");
+    // A present 'nbf' is always checked: the token is not valid for another 5 minutes.
+    await assertRejects(() => validateJWT(jwt, secret), JWTNotYetValidError);
+
+    // Within the clock skew leeway (60s by default) it is accepted.
+    const soon = await signJWT(payload, secret, { notBefore: "30s" });
+    const decoded = await validateJWT(soon, secret);
     assertEquals(typeof decoded.nbf, "number");
 });
 

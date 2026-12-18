@@ -14,12 +14,14 @@ export interface JWTOptions {
     setIat?: boolean;
 
     /**
-     * If true, the 'exp' (expiration time) claim will be validated during creation and parsing.
+     * If true, the 'exp' (expiration time) claim is required: when signing it must be present and in the future,
+     * when validating it must be present. A present 'exp' claim is always checked when validating.
      */
     validateExp?: boolean;
 
     /**
-     *  If true, the 'nbf' (not before) claim will be validated during creation and parsing.
+     * If true, the 'nbf' (not before) claim is required: when signing it must be present and in the future,
+     * when validating it must be present. A present 'nbf' claim is always checked when validating.
      */
     validateNbf?: boolean;
 

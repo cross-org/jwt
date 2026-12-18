@@ -11,7 +11,9 @@ import {
     JWTExpiredError,
     JWTFormatError,
     JWTInvalidHeaderError,
+    JWTNotYetValidError,
     JWTParseError,
+    JWTRequiredClaimMissingError,
     JWTUnsupportedAlgorithmError,
     JWTValidationError,
     signJWT,
@@ -73,6 +75,26 @@ test("validateJWT() rejects a token on its expiration second (RFC 7519 4.1.4)", 
         () => validateJWT(jwt, secret, { validateExp: true, clockSkewLeewaySeconds: 0 }),
         JWTExpiredError,
     );
+});
+
+test("validateJWT() checks a present 'exp' and 'nbf' by default (2.0)", async () => {
+    const expired = await forgePayload({ exp: nowSeconds() - 3600 });
+    await assertRejects(() => validateJWT(expired, secret), JWTExpiredError);
+    const notYetValid = await forgePayload({ nbf: nowSeconds() + 3600 });
+    await assertRejects(() => validateJWT(notYetValid, secret), JWTNotYetValidError);
+
+    // The leeway still applies.
+    const exp = nowSeconds() - 10;
+    const justExpired = await forgePayload({ exp });
+    assertEquals((await validateJWT(justExpired, secret)).exp, exp);
+    await assertRejects(() => validateJWT(justExpired, secret, { clockSkewLeewaySeconds: 0 }), JWTExpiredError);
+});
+
+test("validateExp / validateNbf make the claims required", async () => {
+    const noTimes = await forgePayload({ sub: "x" });
+    assertEquals((await validateJWT(noTimes, secret)).sub, "x");
+    await assertRejects(() => validateJWT(noTimes, secret, { validateExp: true }), JWTRequiredClaimMissingError);
+    await assertRejects(() => validateJWT(noTimes, secret, { validateNbf: true }), JWTRequiredClaimMissingError);
 });
 
 test("signJWT() rejects non-numeric time claims", async () => {
