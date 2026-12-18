@@ -1,7 +1,10 @@
 {
     "name": "@cross/jwt",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "exports": "./mod.ts",
+    "publish": {
+        "exclude": ["testdata/"]
+    },
 
     "tasks": {
         "check": "deno fmt --check && deno lint && deno check mod.ts && deno task check-deps",

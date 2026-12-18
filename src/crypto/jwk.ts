@@ -1,7 +1,8 @@
 // jwk.ts
 import { JWTAlgorithmMismatchError, JWTFormatError, JWTUnsupportedAlgorithmError } from "../errors/index.ts";
 import { algorithmMapping } from "../types/options.ts";
-import { detectAlgorithm } from "../utils/index.ts";
+import { detectAlgorithm, isMLDSA } from "../utils/index.ts";
+import { isNotSupportedError } from "./keys.ts";
 import { decodeBase64Url } from "../utils/encoding.ts";
 import type { SupportedKeyAlgorithms, SupportedKeyPairAlgorithms } from "./keys.ts";
 
@@ -32,7 +33,9 @@ const hmacMinimumBytes: Record<string, number> = { HS256: 32, HS384: 48, HS512: 
  * Checks that a JWK's key type (and curve) matches the requested algorithm.
  */
 function assertKeyTypeMatches(jwk: JWK, algorithm: SupportedJWKAlgorithms): void {
-    const expected = algorithm.startsWith("HS")
+    const expected = isMLDSA(algorithm)
+        ? { kty: "AKP" } // Algorithm Key Pair (RFC 9964), the parameter set is given by 'alg'
+        : algorithm.startsWith("HS")
         ? { kty: "oct" }
         : algorithm.startsWith("RS") || algorithm.startsWith("PS")
         ? { kty: "RSA" }
@@ -99,7 +102,8 @@ export async function importJWK(jwk: JWK, algorithm?: SupportedJWKAlgorithms): P
         }
         usages = ["sign", "verify"];
     } else {
-        usages = jwk.d !== undefined ? ["sign"] : ["verify"];
+        // Private keys carry 'd' (RSA, EC, OKP) or 'priv' (AKP, RFC 9964).
+        usages = jwk.d !== undefined || jwk.priv !== undefined ? ["sign"] : ["verify"];
     }
 
     // Only pass the members WebCrypto needs, with 'alg' set consistently.
@@ -120,6 +124,11 @@ export async function importJWK(jwk: JWK, algorithm?: SupportedJWKAlgorithms): P
             usages,
         );
     } catch (error) {
+        if (isNotSupportedError(error)) {
+            throw new JWTUnsupportedAlgorithmError(`${supportedAlg} is not supported by this runtime's WebCrypto.`, {
+                cause: error,
+            });
+        }
         throw new JWTFormatError(`Failed to import JWK for algorithm ${supportedAlg}.`, { cause: error });
     }
 }

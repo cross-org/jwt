@@ -3,6 +3,7 @@ import { decodeBase64, encodeBase64, textDecode, textEncode } from "../utils/enc
 import { JWTFormatError, JWTUnsupportedAlgorithmError, JWTValidationError } from "../errors/index.ts";
 import { algorithmMapping } from "../types/options.ts";
 import { readFile, writeFile } from "@cross/fs/io";
+import { isMLDSA } from "../utils/index.ts";
 
 /**
  * Represents valid algorithm names for key generation using HMAC.
@@ -10,7 +11,8 @@ import { readFile, writeFile } from "@cross/fs/io";
 export type SupportedKeyAlgorithms = "HS256" | "HS384" | "HS512";
 
 /**
- * Represents valid algorithm names for generating key pairs using RSA, ECDSA and RSA-PSS.
+ * Represents valid algorithm names for generating key pairs using RSA, RSA-PSS, ECDSA, EdDSA and ML-DSA.
+ * ML-DSA (post-quantum) requires a runtime whose WebCrypto implements it.
  */
 export type SupportedKeyPairAlgorithms =
     | "RS256"
@@ -22,7 +24,10 @@ export type SupportedKeyPairAlgorithms =
     | "EdDSA"
     | "PS256"
     | "PS384"
-    | "PS512";
+    | "PS512"
+    | "ML-DSA-44"
+    | "ML-DSA-65"
+    | "ML-DSA-87";
 
 /**
  * Options for key generation
@@ -110,11 +115,11 @@ export interface GenerateKeyPairOptions {
 }
 
 /**
- * Generates an RSA, RSA-PSS, ECDSA or EdDSA (Ed25519) key pair (public and private key).
+ * Generates an RSA, RSA-PSS, ECDSA, EdDSA (Ed25519) or ML-DSA key pair (public and private key).
  *
  * @param {SupportedKeyPairAlgorithms | GenerateKeyPairOptions} optionsOrAlgorithm - The algorithm to use or GenerateKeyPairOptions object (default: "RS256").
  * @returns {Promise<CryptoKeyPair>} A promise resolving to the generated key pair.
- * @throws {JWTUnsupportedAlgorithmError} If the provided algorithm is not supported.
+ * @throws {JWTUnsupportedAlgorithmError} If the provided algorithm is not supported, also by the runtime (ML-DSA).
  */
 export async function generateKeyPair(
     optionsOrAlgorithm: SupportedKeyPairAlgorithms | GenerateKeyPairOptions = "RS256",
@@ -134,7 +139,7 @@ export async function generateKeyPair(
 
     if (
         !(algorithm.startsWith("RS") || algorithm.startsWith("ES") || algorithm.startsWith("PS") ||
-            algorithm === "EdDSA") ||
+            algorithm === "EdDSA" || isMLDSA(algorithm)) ||
         !Object.hasOwn(algorithmMapping, algorithm)
     ) {
         throw new JWTUnsupportedAlgorithmError("Unsupported key algorithm");
@@ -159,6 +164,12 @@ export async function generateKeyPair(
         );
     } else if (algorithm.startsWith("ES")) {
         const algo: EcKeyGenParams = { ...(algorithmMapping[algorithm] as EcKeyGenParams) };
+        return await wrapCryptoError(
+            () => crypto.subtle.generateKey(algo, true, ["sign", "verify"]) as Promise<CryptoKeyPair>,
+            "Key pair generation failed.",
+        );
+    } else if (isMLDSA(algorithm)) {
+        const algo: Algorithm = { ...algorithmMapping[algorithm] };
         return await wrapCryptoError(
             () => crypto.subtle.generateKey(algo, true, ["sign", "verify"]) as Promise<CryptoKeyPair>,
             "Key pair generation failed.",
@@ -331,6 +342,13 @@ export async function importPEMKey(keyDataOrPath: string, algorithm: SupportedKe
         throw new JWTFormatError("Invalid PEM: malformed base64 content.", { cause: error });
     }
 
+    // RFC 9964 requires ML-DSA private keys as the 32-byte seed. OpenSSL writes the seed plus the expanded key
+    // by default, which not every runtime accepts.
+    const hint = keyType === "private" && isMLDSA(algorithm)
+        ? ' ML-DSA private keys must be seed-only PKCS#8; with OpenSSL use "openssl pkey -in key.pem -out seed.pem' +
+            ' -provparam ml-dsa.output_formats=seed-only".'
+        : "";
+
     return await wrapCryptoError(
         () =>
             crypto.subtle.importKey(
@@ -340,7 +358,7 @@ export async function importPEMKey(keyDataOrPath: string, algorithm: SupportedKe
                 false,
                 keyType === "private" ? ["sign"] : ["verify"],
             ),
-        `Failed to import PEM key for algorithm ${algorithm}.`,
+        `Failed to import PEM key for algorithm ${algorithm}.${hint}`,
         JWTFormatError,
     );
 }
@@ -362,7 +380,9 @@ function parsePem(pem: string): { label: string; body: string } {
 }
 
 /**
- * Runs a WebCrypto operation and wraps any thrown error into a JWT error type.
+ * Runs a WebCrypto operation and wraps any thrown error into a JWT error type. A `NotSupportedError` (the
+ * runtime's WebCrypto does not implement the algorithm, e.g. ML-DSA on older runtimes) becomes a
+ * `JWTUnsupportedAlgorithmError`.
  *
  * @param {() => Promise<T>} operation - The operation to run.
  * @param {string} message - Message for the wrapping error.
@@ -377,6 +397,21 @@ async function wrapCryptoError<T>(
     try {
         return await operation();
     } catch (error) {
+        if (isNotSupportedError(error)) {
+            throw new JWTUnsupportedAlgorithmError("Algorithm not supported by this runtime's WebCrypto.", {
+                cause: error,
+            });
+        }
         throw new errorClass(message, { cause: error });
     }
+}
+
+/**
+ * Checks whether an error is a WebCrypto `NotSupportedError` (a DOMException in most runtimes).
+ *
+ * @param {unknown} error - The error to check.
+ * @returns {boolean} True if the error signals an unsupported algorithm.
+ */
+export function isNotSupportedError(error: unknown): boolean {
+    return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "NotSupportedError";
 }

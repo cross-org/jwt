@@ -4,6 +4,7 @@ import { isJSONObject } from "../utils/claims.ts";
 import type { JOSEHeader } from "../types/claims.ts";
 import { importJWK } from "./jwk.ts";
 import type { JWK, SupportedJWKAlgorithms } from "./jwk.ts";
+import { isMLDSA } from "../utils/index.ts";
 
 /**
  * A function that selects the verification key for a JWT based on its (not yet verified) JOSE header,
@@ -50,6 +51,9 @@ const asymmetricAlgorithms = new Set([
     "ES384",
     "ES512",
     "EdDSA",
+    "ML-DSA-44",
+    "ML-DSA-65",
+    "ML-DSA-87",
 ]);
 
 /** Key type (and curve) each algorithm requires. */
@@ -58,6 +62,7 @@ function keyTypeFor(alg: string): { kty: string; crv?: string } {
     if (alg === "ES256") return { kty: "EC", crv: "P-256" };
     if (alg === "ES384") return { kty: "EC", crv: "P-384" };
     if (alg === "ES512") return { kty: "EC", crv: "P-521" };
+    if (isMLDSA(alg)) return { kty: "AKP" };
     return { kty: "OKP", crv: "Ed25519" };
 }
 
@@ -123,7 +128,7 @@ async function selectKey(
     let key = imported.get(alg);
     if (!key) {
         // Only public keys are accepted from a key set; never import private key material for verification.
-        const { d: _d, p: _p, q: _q, dp: _dp, dq: _dq, qi: _qi, oth: _oth, k: _k, ...publicJwk } = jwk;
+        const { d: _d, p: _p, q: _q, dp: _dp, dq: _dq, qi: _qi, oth: _oth, k: _k, priv: _priv, ...publicJwk } = jwk;
         key = await importJWK(publicJwk, alg);
         imported.set(alg, key);
     }
