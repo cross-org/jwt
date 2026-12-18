@@ -1,5 +1,5 @@
 # .github/workflows/publish.yml
-name: Publish to jsr.io
+name: Publish to jsr.io and npm
 on:
     release:
         types: [released]
@@ -21,3 +21,46 @@ jobs:
 
             - name: Publish package
               run: npx --yes jsr@0.16.1 publish
+
+    # npm package "cross-jwt", built with dnt. Uses npm trusted publishing (OIDC), so no token is stored;
+    # npm adds a provenance attestation automatically. Runs after JSR so both registries stay in step.
+    npm:
+        needs: publish
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            id-token: write
+        steps:
+            - name: Setup repo
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Setup Deno
+              uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+              with:
+                  deno-version: v2.x
+
+            - name: Build npm package
+              run: deno task build:npm
+
+            - name: Setup Node
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: "24"
+                  registry-url: "https://registry.npmjs.org"
+
+            - name: Check whether this version is already on npm
+              id: check
+              working-directory: ./npm
+              run: |
+                  version=$(node -p "require('./package.json').version")
+                  if npm view "cross-jwt@${version}" version >/dev/null 2>&1; then
+                      echo "cross-jwt@${version} is already published, skipping."
+                      echo "skip=true" >> "$GITHUB_OUTPUT"
+                  fi
+
+            - name: Publish
+              if: steps.check.outputs.skip != 'true'
+              working-directory: ./npm
+              run: npx --yes npm@12.2.3 publish --access public

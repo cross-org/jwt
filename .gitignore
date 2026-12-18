@@ -5,3 +5,5 @@ bun.lockb
 bunfig.toml
 
 testing.ts
+# npm build output (deno task build:npm)
+npm/

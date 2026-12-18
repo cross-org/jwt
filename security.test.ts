@@ -384,3 +384,23 @@ test("key false ignores an empty algorithm option, like other keys do", async ()
         assertEquals((await validateJWT(jwt, false, { ...options, allowUnsecured: true })).a, 1);
     }
 });
+
+test("exportPEMKey() and importPEMKey() write and read PEM files", async () => {
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { readFile, rm, stat } = await import("node:fs/promises");
+    const path = join(tmpdir(), `cross-jwt-test-${crypto.randomUUID()}.pem`);
+    try {
+        const { privateKey, publicKey } = await generateKeyPair("ES256");
+        const pem = await exportPEMKey(privateKey, path);
+        assertEquals(new TextDecoder().decode(await readFile(path)), pem);
+        if (globalThis.process?.platform !== "win32") {
+            // Private keys are written readable by the owner only by default.
+            assertEquals((await stat(path)).mode & 0o777, 0o600);
+        }
+        const jwt = await signJWT({ sub: "file" }, await importPEMKey(path, "ES256"));
+        assertEquals((await validateJWT(jwt, publicKey)).sub, "file");
+    } finally {
+        await rm(path, { force: true });
+    }
+});
