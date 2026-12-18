@@ -6,9 +6,18 @@ on:
     workflow_dispatch:
 
 jobs:
+    # Publishing runs in this repository (not via a reusable workflow) so that the provenance
+    # attestation's signing identity is cross-org/jwt, which JSR requires to accept it.
     publish:
+        runs-on: ubuntu-latest
         permissions:
             contents: read
             id-token: write
-        # Pinned to a commit SHA (cross-org/workflows main): this job holds an OIDC token that can publish to JSR.
-        uses: cross-org/workflows/.github/workflows/jsr-publish.yml@42538c5503ed820004c5f18f399a5dae42698982
+        steps:
+            - name: Setup repo
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Publish package
+              run: npx --yes jsr@0.16.1 publish

@@ -18,6 +18,8 @@ export type SupportedKeyPairAlgorithms =
     | "RS512"
     | "ES256"
     | "ES384"
+    | "ES512"
+    | "EdDSA"
     | "PS256"
     | "PS384"
     | "PS512"
@@ -109,7 +111,7 @@ export interface GenerateKeyPairOptions {
 }
 
 /**
- * Generates an RSA or ECDSA key pair (public and private key).
+ * Generates an RSA, RSA-PSS, ECDSA or EdDSA (Ed25519) key pair (public and private key).
  *
  * @param {SupportedKeyPairAlgorithms | GenerateKeyPairOptions} optionsOrAlgorithm - The algorithm to use or GenerateKeyPairOptions object (default: "RS256").
  * @returns {Promise<CryptoKeyPair>} A promise resolving to the generated key pair.
@@ -132,8 +134,9 @@ export async function generateKeyPair(
     }
 
     if (
-        !(algorithm.startsWith("RS") || algorithm.startsWith("ES") || algorithm.startsWith("PS")) ||
-        !(algorithm in algorithmMapping)
+        !(algorithm.startsWith("RS") || algorithm.startsWith("ES") || algorithm.startsWith("PS") ||
+            algorithm === "EdDSA") ||
+        !Object.hasOwn(algorithmMapping, algorithm)
     ) {
         throw new JWTUnsupportedAlgorithmError("Unsupported key algorithm");
     }
@@ -157,6 +160,12 @@ export async function generateKeyPair(
         );
     } else if (algorithm.startsWith("ES")) {
         const algo: EcKeyGenParams = { ...(algorithmMapping[algorithm] as EcKeyGenParams) };
+        return await wrapCryptoError(
+            () => crypto.subtle.generateKey(algo, true, ["sign", "verify"]) as Promise<CryptoKeyPair>,
+            "Key pair generation failed.",
+        );
+    } else if (algorithm === "EdDSA") {
+        const algo: Algorithm = { ...algorithmMapping.EdDSA };
         return await wrapCryptoError(
             () => crypto.subtle.generateKey(algo, true, ["sign", "verify"]) as Promise<CryptoKeyPair>,
             "Key pair generation failed.",

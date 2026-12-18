@@ -81,6 +81,43 @@ export class JWTNotYetValidError extends JWTValidationError {
 }
 
 /**
+ * Represents an error caused by an invalid or unacceptable JOSE header, such as an `alg` that does not
+ * match the verification key, an unsupported `crit` extension or an unexpected `typ`.
+ */
+export class JWTInvalidHeaderError extends JWTValidationError {
+    /**
+     * Creates a new JWTInvalidHeaderError.
+     * @param message - A descriptive message about the header problem.
+     */
+    constructor(message: string) {
+        super(message);
+        this.name = "JWTInvalidHeaderError";
+    }
+}
+
+/**
+ * Represents an error caused by a claim that does not have the expected value, such as an
+ * unexpected issuer (`iss`), audience (`aud`) or subject (`sub`).
+ */
+export class JWTClaimValidationError extends JWTValidationError {
+    /**
+     * The name of the claim that failed validation.
+     */
+    claim: string;
+
+    /**
+     * Creates a new JWTClaimValidationError.
+     * @param claim - The name of the claim that failed validation (e.g. 'iss', 'aud').
+     * @param message - A descriptive message about the failure.
+     */
+    constructor(claim: string, message: string) {
+        super(message);
+        this.name = "JWTClaimValidationError";
+        this.claim = claim;
+    }
+}
+
+/**
  * Represents an error caused by a JWT that is missing a required standard claim.
  */
 export class JWTRequiredClaimMissingError extends JWTValidationError {
@@ -147,6 +184,8 @@ export type JWTError =
     | JWTValidationError
     | JWTExpiredError
     | JWTNotYetValidError
+    | JWTInvalidHeaderError
+    | JWTClaimValidationError
     | JWTRequiredClaimMissingError
     | JWTAmbiguousClaimError
     | JWTRequiredOptionMissingError

@@ -10,10 +10,14 @@ Part of the @cross suite - check out our growing collection of cross-runtime too
 
 ## Features
 
-- **Secure Cryptography:** Supports HMAC, RSA, RSA-PSS and ECDSA signing algorithms for robust JWT protection.
+- **Secure Cryptography:** Supports HMAC, RSA, RSA-PSS, ECDSA and EdDSA signing algorithms for robust JWT protection.
+- **Standard Validation:** Checks the JOSE header (`alg`, `crit`, `typ`) and, on request, `exp`, `nbf`, `iss`, `aud`,
+  `sub` and token age.
+- **JWK and JWKS:** Import/export JSON Web Keys and validate tokens from OpenID Connect providers with a cached remote
+  key set.
 - **Cross-Platform:** Functions seamlessly across Deno, Bun, and Node.js environments.
 - **Intuitive API:** Provides simple-to-use functions for JWT creation, parsing, signing, and verification.
-- **Key Management:** Includes helpers for generating HMAC secret keys and RSA or ECDSA key pairs.
+- **Key Management:** Includes helpers for generating HMAC secret keys and RSA, ECDSA or EdDSA key pairs.
 - **Safe Error Handling:** Optional Result-based error handling with `*Safe` function variants for functional
   programming patterns and type safety.
 
@@ -59,7 +63,7 @@ const jwt = await signJWT({ hello: "world" }, cryptoKey, { setIat: false });
 const jwt = await signJWT({ hello: "world" }, false);
 ```
 
-- **`validateJWT(jwt: string, key: CryptoKey | string | false, options?: JWTOptions): Promise<JWTPayload>`**
+- **`validateJWT(jwt: string, key: CryptoKey | string | false | KeyResolver, options?: JWTOptions): Promise<JWTPayload>`**
 
 ```javascript
 // Validate and parse JWT with a string secret directly, uses a HS256 key by default.
@@ -138,19 +142,51 @@ const importedPublicKey = await importPEMKey("./public_key_RS512.pem", "RS512");
 > PKCS#1/SEC1 keys (`RSA PRIVATE KEY`, `EC PRIVATE KEY`) can be converted with
 > `openssl pkcs8 -topk8 -nocrypt -in key.pem -out key-pkcs8.pem`.
 
+- **`exportJWK(key: CryptoKey, kid?: string): Promise<JWK>`**
+- **`importJWK(jwk: JWK, algorithm?: SupportedJWKAlgorithms): Promise<CryptoKey>`**
+
+```javascript
+// Export a public key as a JSON Web Key (with "alg", "use" and an optional "kid").
+const { privateKey, publicKey } = await generateKeyPair("ES256");
+const jwk = await exportJWK(publicKey, "my-key-1");
+
+// Import a JWK. The algorithm comes from the argument or the JWK's "alg"; it is never guessed.
+const key = await importJWK(jwk);
+```
+
+- **`createLocalJWKSet(jwks: JWKSet): KeyResolver`**
+- **`createRemoteJWKSet(url: string | URL, options?: RemoteJWKSetOptions): KeyResolver`**
+
+```javascript
+// Validate tokens from an OpenID Connect provider using its published key set.
+// The set is cached (10 min by default) and refetched when an unknown "kid" shows up (at most every 30 s).
+const jwks = createRemoteJWKSet("https://issuer.example.com/.well-known/jwks.json");
+const payload = await validateJWT(token, jwks, {
+    issuer: "https://issuer.example.com",
+    audience: "my-api",
+    validateExp: true,
+});
+```
+
+Key sets only ever select asymmetric keys (RSA, RSA-PSS, ECDSA, EdDSA) by the token's `kid` and `alg`; HMAC keys and
+unsecured tokens are never accepted through a key set. You can also pass your own `KeyResolver`, a function that
+receives the token's (unverified) header and returns a `CryptoKey`.
+
 **Safe Error Handling Functions**
 
 For functional programming patterns or similar use cases you can use the `*Safe` variants that return
 `Result<T, JWTError>` instead of throwing exceptions:
 
 - **`signJWTSafe(payload: JWTPayload, key: CryptoKey | string | false, options?: JWTOptions): Promise<Result<string, JWTError>>`**
-- **`validateJWTSafe(jwt: string, key: CryptoKey | string | false, options?: JWTOptions): Promise<Result<JWTPayload, JWTError>>`**
+- **`validateJWTSafe(jwt: string, key: CryptoKey | string | false | KeyResolver, options?: JWTOptions): Promise<Result<JWTPayload, JWTError>>`**
 - **`unsafeParseJWTSafe(jwt: string): Result<JWTPayload, JWTError>`**
 - **`unsafeParseJOSEHeaderSafe(jwt: string): Result<JOSEHeader, JWTError>`**
 - **`generateKeySafe(keyStr: string, optionsOrAlgorithm?: SupportedKeyAlgorithms | GenerateKeyOptions): Promise<Result<CryptoKey, JWTError>>`**
 - **`generateKeyPairSafe(optionsOrAlgorithm?: SupportedKeyPairAlgorithms | GenerateKeyPairOptions): Promise<Result<CryptoKeyPair, JWTError>>`**
 - **`exportPEMKeySafe(key: CryptoKey, filePathOrOptions?: string | ExportPEMKeyOptions): Promise<Result<string, JWTError>>`**
 - **`importPEMKeySafe(pem: string, algorithm: SupportedKeyPairAlgorithms): Promise<Result<CryptoKey, JWTError>>`**
+- **`exportJWKSafe(key: CryptoKey, kid?: string): Promise<Result<JWK, JWTError>>`**
+- **`importJWKSafe(jwk: JWK, algorithm?: SupportedJWKAlgorithms): Promise<Result<CryptoKey, JWTError>>`**
 
 ```javascript
 import { generateKeySafe, signJWTSafe, validateJWTSafe } from "@cross/jwt";
@@ -234,7 +270,7 @@ interface JWTOptions {
     validateNbf?: boolean;
     //The number of seconds of leeway to allow for clock skew during expiration validation. (default: 60)
     clockSkewLeewaySeconds?: number;
-    //Salt length for RSA-PSS sign and verify (default: 32).
+    // Salt length for RSA-PSS sign and verify (default: hash length, i.e. 32/48/64 for PS256/PS384/PS512).
     saltLength?: number;
     // A duration string (e.g., "1h", "30m") specifying the expiration time claim relative to the current time.
     // Cannot be used if the `exp` claim is explicitly set in the payload.
@@ -242,10 +278,33 @@ interface JWTOptions {
     //A duration string (e.g., "5m") specifying the "not before" time claim relative to the current time.
     //Cannot be used if the `nbf` claim is explicitly set in the payload.
     notBefore?: string;
-    // Additional claims to include as part of the JWT's JOSE header.
+    // Additional claims to include as part of the JWT's JOSE header. 'alg' cannot be overridden.
     additionalHeaderClaims?: JOSEHeader;
+
+    // --- Validation only ---
+    // Expected 'typ' header (e.g. "JWT", "at+jwt"), compared case-insensitively. Not checked when omitted.
+    typ?: string;
+    // Allow-list of accepted algorithms. Leave out "none" to block unsecured validation.
+    algorithms?: string[];
+    // Expected issuer(s): the 'iss' claim must equal one of them.
+    issuer?: string | string[];
+    // Expected audience(s): the 'aud' claim (string or array) must contain one of them.
+    audience?: string | string[];
+    // Expected subject: the 'sub' claim must equal it.
+    subject?: string;
+    // Claims that must be present, e.g. ["exp", "jti"].
+    requiredClaims?: string[];
+    // Maximum token age based on 'iat', as a duration string ("15m") or seconds.
+    maxTokenAge?: string | number;
 }
 ```
+
+**Validation of the JOSE header**
+
+`validateJWT` always takes the algorithm from the key, never from the token, and checks that the token's `alg` header
+matches it. Tokens with a `crit` header are rejected, as no JOSE extensions are supported. These failures throw
+`JWTInvalidHeaderError`; claim mismatches (`iss`, `aud`, `sub`) throw `JWTClaimValidationError`. Both are subclasses of
+`JWTValidationError`.
 
 **Working with JWT Headers**
 
@@ -254,8 +313,8 @@ JWTs they issue, require JWT header introspection. Similarly, it is sometimes ne
 header claims or override existing claims (e.g., the `typ` claim).
 
 The `additionalHeaderClaims` property in the `JWTOptions` provide the means to set/override header claims in tokens
-created through `signJWT`. Conversely, the `unsafeParseJOSEHeader` function reads the header claims of a token without
-validating it.
+created through `signJWT` (except `alg`, which always matches the signing key). Conversely, the `unsafeParseJOSEHeader`
+function reads the header claims of a token without validating it.
 
 ## Result<T, E> Type
 
@@ -321,6 +380,8 @@ functions:
 | RS512     | RSASSA-PKCS1-v1_5 using SHA-512                |
 | ES256     | ECDSA using P-256 and SHA-256                  |
 | ES384     | ECDSA using P-384 and SHA-384                  |
+| ES512     | ECDSA using P-521 and SHA-512                  |
+| EdDSA     | EdDSA using Ed25519 (RFC 8037)                 |
 | PS256     | RSASSA-PSS using SHA-256 and MGF1 with SHA-256 |
 | PS384     | RSASSA-PSS using SHA-384 and MGF1 with SHA-384 |
 | PS512     | RSASSA-PSS using SHA-512 and MGF1 with SHA-512 |

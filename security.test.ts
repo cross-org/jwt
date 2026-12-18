@@ -10,6 +10,7 @@ import {
     importPEMKeySafe,
     JWTExpiredError,
     JWTFormatError,
+    JWTInvalidHeaderError,
     JWTParseError,
     JWTUnsupportedAlgorithmError,
     JWTValidationError,
@@ -227,6 +228,62 @@ test("exportPEMKey() rejects secret keys and non-extractable keys with JWT error
     const { publicKey } = await generateKeyPair("ES256");
     const nonExtractable = await importPEMKey(await exportPEMKey(publicKey), "ES256");
     await assertRejects(() => exportPEMKey(nonExtractable), JWTFormatError);
+});
+
+// --- JOSE header validation ---
+
+test("validateJWT() rejects a header 'alg' that does not match the key", async () => {
+    for (const alg of ["none", "HS512", "RS256", "hs256"]) {
+        const jwt = await forgeHS256(b64json({ alg, typ: "JWT" }), b64json({ a: 1 }));
+        await assertRejects(() => validateJWT(jwt, secret), JWTInvalidHeaderError);
+    }
+});
+
+test("validateJWT() rejects a missing or non-string 'alg' header", async () => {
+    for (const header of [{ typ: "JWT" }, { alg: 256 }, { alg: null }]) {
+        const jwt = await forgeHS256(b64json(header), b64json({ a: 1 }));
+        await assertRejects(() => validateJWT(jwt, secret), JWTInvalidHeaderError);
+    }
+});
+
+test("validateJWT() rejects headers that are not JSON objects", async () => {
+    const jwt = await forgeHS256(b64url(encoder.encode("garbage")), b64json({ a: 1 }));
+    await assertRejects(() => validateJWT(jwt, secret), JWTParseError);
+});
+
+test("validateJWT() rejects critical header extensions (RFC 7515 4.1.11)", async () => {
+    for (const crit of [["exp"], ["b64"], [], "b64"]) {
+        const jwt = await forgeHS256(b64json({ alg: "HS256", crit, b64: false, exp: 1 }), b64json({ a: 1 }));
+        await assertRejects(() => validateJWT(jwt, secret), JWTInvalidHeaderError);
+    }
+});
+
+test("validateJWT() checks 'typ' only when requested, case-insensitively and ignoring 'application/'", async () => {
+    const jwt = await signJWT({ a: 1 }, secret, { additionalHeaderClaims: { typ: "at+jwt" } });
+    assertEquals((await validateJWT(jwt, secret)).a, 1);
+    assertEquals((await validateJWT(jwt, secret, { typ: "at+jwt" })).a, 1);
+    assertEquals((await validateJWT(jwt, secret, { typ: "application/AT+JWT" })).a, 1);
+    await assertRejects(() => validateJWT(jwt, secret, { typ: "JWT" }), JWTInvalidHeaderError);
+
+    const untyped = await forgeHS256(b64json({ alg: "HS256" }), b64json({ a: 1 }));
+    await assertRejects(() => validateJWT(untyped, secret, { typ: "JWT" }), JWTInvalidHeaderError);
+});
+
+test("validateJWT() rejects RSA public key confusion (HS256 signed with the public key bytes)", async () => {
+    const { publicKey } = await generateKeyPair("RS256");
+    const pem = await exportPEMKey(publicKey);
+    const hmacKey = await crypto.subtle.importKey(
+        "raw",
+        encoder.encode(pem),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        [
+            "sign",
+        ],
+    );
+    const data = `${b64json({ alg: "HS256", typ: "JWT" })}.${b64json({ admin: true })}`;
+    const signature = b64url(new Uint8Array(await crypto.subtle.sign("HMAC", hmacKey, encoder.encode(data))));
+    await assertRejects(() => validateJWT(`${data}.${signature}`, publicKey), JWTValidationError);
 });
 
 // --- Unchanged security properties ---

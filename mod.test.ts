@@ -1,6 +1,15 @@
 import { assertEquals, assertRejects } from "@std/assert";
 import { test } from "@cross/test";
-import { generateKey, generateKeyPair, signJWT, unsafeParseJOSEHeader, unsafeParseJWT, validateJWT } from "./mod.ts";
+import {
+    exportPEMKey,
+    generateKey,
+    generateKeyPair,
+    importPEMKey,
+    signJWT,
+    unsafeParseJOSEHeader,
+    unsafeParseJWT,
+    validateJWT,
+} from "./mod.ts";
 import { JWTAmbiguousClaimError, JWTFormatError, JWTValidationError } from "./src/errors/index.ts";
 import type { SupportedKeyAlgorithms, SupportedKeyPairAlgorithms } from "./src/crypto/keys.ts";
 import type { JOSEHeader } from "./mod.ts";
@@ -29,12 +38,33 @@ test("signJWT() and validateJWT() with RSA algorithms", async () => {
 });
 
 test("signJWT() and validateJWT() with ECDSA algorithms", async () => {
-    for (const algorithm of ["ES256", "ES384"]) {
+    for (const algorithm of ["ES256", "ES384", "ES512"]) {
         const { privateKey, publicKey } = await generateKeyPair(algorithm as SupportedKeyPairAlgorithms);
         const payload = { foo: `bar_${algorithm}` };
         const jwtString = await signJWT(payload, privateKey, { algorithm });
         const decodedPayload = await validateJWT(jwtString, publicKey, { algorithm });
         assertEquals(decodedPayload.foo, payload.foo);
+    }
+});
+
+test("signJWT() and validateJWT() with EdDSA (Ed25519)", async () => {
+    const { privateKey, publicKey } = await generateKeyPair("EdDSA");
+    const jwtString = await signJWT({ foo: "bar_EdDSA" }, privateKey);
+    assertEquals(unsafeParseJOSEHeader(jwtString).alg, "EdDSA");
+    const decodedPayload = await validateJWT(jwtString, publicKey, { algorithm: "EdDSA" });
+    assertEquals(decodedPayload.foo, "bar_EdDSA");
+});
+
+test("ES512 and EdDSA keys round-trip through PEM and produce RFC-sized signatures", async () => {
+    for (const [algorithm, signatureBytes] of [["ES512", 132], ["EdDSA", 64]] as const) {
+        const { privateKey, publicKey } = await generateKeyPair(algorithm);
+        const importedPrivate = await importPEMKey(await exportPEMKey(privateKey), algorithm);
+        const importedPublic = await importPEMKey(await exportPEMKey(publicKey), algorithm);
+        const jwtString = await signJWT({ foo: algorithm }, importedPrivate);
+        assertEquals(unsafeParseJOSEHeader(jwtString).alg, algorithm);
+        assertEquals((await validateJWT(jwtString, importedPublic)).foo, algorithm);
+        const signature = jwtString.split(".")[2];
+        assertEquals(Math.floor(signature.length * 3 / 4), signatureBytes);
     }
 });
 
@@ -156,18 +186,16 @@ test("signJWT() supports additional header claims", async () => {
     assertEquals(unsafeHeader, expectedHeader);
 });
 
-test("validateJWT() ignores the `alg` header claim", async () => {
+test("signJWT() refuses to override the `alg` header claim", async () => {
     const algorithm: SupportedKeyPairAlgorithms = "RS256";
-    const { privateKey, publicKey } = await generateKeyPair(algorithm);
-    const payload = { foo: "bar", baz: 42 };
-    const jwtString = await signJWT(payload, privateKey, {
-        algorithm: algorithm,
-        additionalHeaderClaims: { alg: "none" }, // Note the algorithm mismatch
-    });
-
-    // Should use the algorithm present in the public key, not the algorithm claimed by the JWT.
-    const decodedPayload = await validateJWT(jwtString, publicKey);
-    assertEquals(decodedPayload, { ...payload, iat: decodedPayload.iat });
+    const { privateKey } = await generateKeyPair(algorithm);
+    await assertRejects(
+        () => signJWT({ foo: "bar" }, privateKey, { algorithm, additionalHeaderClaims: { alg: "none" } }),
+        JWTAmbiguousClaimError,
+    );
+    // Repeating the actual algorithm is harmless and allowed.
+    const jwt = await signJWT({ foo: "bar" }, privateKey, { additionalHeaderClaims: { alg: algorithm } });
+    assertEquals(unsafeParseJOSEHeader(jwt).alg, algorithm);
 });
 
 test("validateJWT() throws JWTValidationError on stripped token", async () => {

@@ -1,57 +1,25 @@
 // sign.ts
 import { simpleMerge } from "@cross/deepmerge";
 import {
-    JWTAlgorithmMismatchError,
     JWTAmbiguousClaimError,
     JWTFormatError,
     JWTRequiredClaimMissingError,
     JWTUnsupportedAlgorithmError,
     JWTValidationError,
 } from "../errors/index.ts";
-import { detectAlgorithm } from "../utils/index.ts";
-import { assertNumericDateClaims, isJSONObject, now } from "../utils/claims.ts";
-import { algorithmMapping, defaultOptions } from "../types/options.ts";
+import { assertNumericDateClaims, isJSONObject, now, parseDuration } from "../utils/claims.ts";
+import { defaultOptions } from "../types/options.ts";
 import type { JWTOptions } from "../types/options.ts";
 import { encodeBase64Url, textEncode } from "../utils/encoding.ts";
-import { generateKey } from "../crypto/keys.ts";
-import type { SupportedKeyAlgorithms } from "../crypto/keys.ts";
+import { processKey } from "./key.ts";
 
 import { signWithRSA } from "../crypto/sign-verify/rsa.ts";
 import { signWithHMAC } from "../crypto/sign-verify/hmac.ts";
 import { signWithECDSA } from "../crypto/sign-verify/ecdsa.ts";
 import { signWithRSAPSS } from "../crypto/sign-verify/rsapss.ts";
+import { signWithEdDSA } from "../crypto/sign-verify/eddsa.ts";
 
 import type { JOSEHeader, JWTPayload } from "../types/claims.ts";
-
-/**
- * Parses a duration string like "1d", "2h", "30m", or "15s" and returns the equivalent time in seconds.
- *
- * @param {string} durationStr - The duration string to parse.
- * @returns {number} The duration in seconds.
- * @throws {JWTFormatError} If the duration string is invalid.
- */
-function parseDuration(durationStr: string): number {
-    const match = typeof durationStr === "string" ? durationStr.match(/^(\d+)([dhms])$/) : null;
-    if (!match) {
-        throw new JWTFormatError(`Invalid duration format: ${durationStr}`);
-    }
-
-    const amount = parseInt(match[1], 10);
-    const unit = match[2];
-
-    switch (unit) {
-        case "d":
-            return amount * 24 * 60 * 60;
-        case "h":
-            return amount * 60 * 60;
-        case "m":
-            return amount * 60;
-        case "s":
-            return amount;
-    }
-    // This line should never be reached due to the regex and switch cases
-    throw new JWTFormatError("Unexpected error in duration parsing");
-}
 
 /**
  * Creates a JWT with the given key and payload.
@@ -92,7 +60,8 @@ export async function signJWT(payload: JWTPayload, key: false, options?: JWTOpti
  * @param {JWTOptions} [options] - Options to customize JWT creation (optional).
  * @returns {Promise<string>} A promise resolving to the encoded JWT string.
  * @throws {JWTUnsupportedAlgorithmError} If the key algorithm is not supported.
- * @throws {JWTAmbiguousClaimError} if user supplies both expiresIn/notBefore options and exp/nbf as raw claim in payload.
+ * @throws {JWTAmbiguousClaimError} if user supplies both expiresIn/notBefore options and exp/nbf as raw claim in payload,
+ * or an `alg` in additionalHeaderClaims that differs from the key's algorithm.
  * @throws {JWTValidationError} If validation is enabled and there are issues with the 'exp' or 'nbf' claims.
  * @throws {JWTRequiredClaimMissingError} If validation is enabled and the 'exp' or 'nbf' claims are missing.
  * @throws {JWTFormatError} If the payload is not an object, or a duration option is malformed.
@@ -131,7 +100,12 @@ export async function signJWT(
 
     const header: JOSEHeader = { alg: algorithm, typ: "JWT" };
     if (options?.additionalHeaderClaims !== undefined) {
-        Object.assign(header, options.additionalHeaderClaims);
+        const extraAlg = options.additionalHeaderClaims.alg;
+        if (extraAlg !== undefined && extraAlg !== algorithm) {
+            // The alg header must describe the actual signature, otherwise verifiers may be misled.
+            throw new JWTAmbiguousClaimError("alg");
+        }
+        Object.assign(header, options.additionalHeaderClaims, { alg: algorithm });
     }
 
     const encodedHeader = encodeBase64Url(textEncode(JSON.stringify(header)));
@@ -150,49 +124,6 @@ export async function signJWT(
     }
 
     return `${encodedHeader}.${encodedPayload}.${signature}`;
-}
-
-/**
- * Processes the provided key and options, handling algorithm selection, key generation, and compatibility checks.
- *
- * @param {CryptoKey | string | false} key - The key (or a string to generate one), or 'false' for unsecured JWTs.
- * @param {JWTOptions} [options] - Options for customizing JWT creation.
- * @returns {Promise<{ algorithm: string, key: CryptoKey | false }>} A promise resolving to an object containing the final algorithm and the processed key (which could be 'false' for unsecured JWTs).
- */
-async function processKey(
-    key: CryptoKey | string | false,
-    options?: JWTOptions,
-): Promise<{ algorithm: string; key: CryptoKey | false }> {
-    let algorithm: string | null;
-
-    if (key === false || (typeof key === "string" && key === "none")) {
-        key = false;
-        options!.algorithm = "none";
-        algorithm = "none";
-
-        return { algorithm, key };
-    } else {
-        if (typeof key === "string" && options?.algorithm) {
-            key = await generateKey(key, options?.algorithm as SupportedKeyAlgorithms);
-        } else if (typeof key === "string") {
-            key = await generateKey(key);
-        }
-
-        const keyAlgorithm = detectAlgorithm(key);
-        algorithm = options?.algorithm || keyAlgorithm;
-
-        if (algorithm !== keyAlgorithm) {
-            throw new JWTAlgorithmMismatchError(
-                `Incompatible algorithm '${algorithm}' for key using '${keyAlgorithm}'. Provide a compatible key or omit the 'algorithm' option.`,
-            );
-        }
-
-        if (!algorithm || !(algorithm in algorithmMapping)) {
-            throw new JWTUnsupportedAlgorithmError("Unsupported key algorithm.");
-        }
-
-        return { algorithm, key };
-    }
 }
 
 /**
@@ -254,6 +185,8 @@ export async function sign(key: CryptoKey, data: string, options?: JWTOptions) {
             return await signWithECDSA(key, data);
         case "RSA-PSS":
             return await signWithRSAPSS(key, data, options);
+        case "Ed25519":
+            return await signWithEdDSA(key, data);
         default:
             throw new JWTUnsupportedAlgorithmError("Unsupported algorithm");
     }

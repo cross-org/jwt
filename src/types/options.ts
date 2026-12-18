@@ -28,7 +28,9 @@ export interface JWTOptions {
      */
     clockSkewLeewaySeconds?: number;
     /**
-     * Salt length for RSA-PSS sign and verify (default: 32).
+     * Salt length for RSA-PSS sign and verify. Defaults to the hash output length as required by RFC 7518
+     * (32 for PS256, 48 for PS384, 64 for PS512). Versions before 1.1 always used 32; pass `saltLength: 32`
+     * to verify PS384/PS512 tokens created by those versions.
      */
     saltLength?: number;
     /**
@@ -45,8 +47,49 @@ export interface JWTOptions {
 
     /**
      * Additional claims to include as part of the JWT's JOSE header.
+     * The `alg` header is always set from the signing key and cannot be overridden.
      */
     additionalHeaderClaims?: JOSEHeader;
+
+    /**
+     * Expected `typ` header value when validating (e.g. "JWT" or "at+jwt"). Compared case-insensitively;
+     * an "application/" prefix is ignored, as allowed by RFC 7515 section 4.1.9. Not checked when omitted.
+     */
+    typ?: string;
+
+    /**
+     * Allow-list of algorithms accepted when validating (e.g. ["RS256", "ES256"]). The key's algorithm must be
+     * in the list, which also allows rejecting unsecured validation by leaving out "none".
+     */
+    algorithms?: string[];
+
+    /**
+     * Expected issuer(s) when validating. The `iss` claim must equal one of the given values.
+     */
+    issuer?: string | string[];
+
+    /**
+     * Expected audience(s) when validating. The `aud` claim (a string or an array of strings) must contain
+     * at least one of the given values.
+     */
+    audience?: string | string[];
+
+    /**
+     * Expected subject when validating. The `sub` claim must equal this value.
+     */
+    subject?: string;
+
+    /**
+     * Claims that must be present in the payload when validating (e.g. ["exp", "jti"]).
+     */
+    requiredClaims?: string[];
+
+    /**
+     * Maximum age of the token when validating, as a duration string (e.g. "15m") or a number of seconds.
+     * Requires an `iat` claim; tokens issued longer ago (or in the future), beyond the clock skew leeway,
+     * are rejected.
+     */
+    maxTokenAge?: string | number;
 }
 
 /**
@@ -100,6 +143,15 @@ export const algorithmMapping = deepFreeze({
     ES384: {
         name: "ECDSA",
         namedCurve: "P-384",
+    },
+    ES512: {
+        name: "ECDSA",
+        namedCurve: "P-521",
+    },
+
+    // EdDSA (RFC 8037), Ed25519 only
+    EdDSA: {
+        name: "Ed25519",
     },
 
     // RSA-PPS

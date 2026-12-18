@@ -2,28 +2,31 @@
 import { simpleMerge } from "@cross/deepmerge";
 import {
     JWTAlgorithmMismatchError,
+    JWTClaimValidationError,
     JWTExpiredError,
     JWTFormatError,
+    JWTInvalidHeaderError,
     JWTNotYetValidError,
     JWTParseError,
     JWTRequiredClaimMissingError,
     JWTUnsupportedAlgorithmError,
     JWTValidationError,
 } from "../errors/index.ts";
-import { detectAlgorithm } from "../utils/index.ts";
-import { assertNumericDateClaims, isJSONObject, now } from "../utils/claims.ts";
-import { algorithmMapping, defaultOptions } from "../types/options.ts";
+import { assertNumericDateClaims, isJSONObject, now, parseDuration } from "../utils/claims.ts";
+import { defaultOptions } from "../types/options.ts";
 import type { JWTOptions } from "../types/options.ts";
 import { decodeBase64Url, textDecode } from "../utils/encoding.ts";
-import { generateKey } from "../crypto/keys.ts";
-import type { SupportedKeyAlgorithms } from "../crypto/keys.ts";
+import { processKey } from "./key.ts";
 
 import { verifyWithRSA } from "../crypto/sign-verify/rsa.ts";
 import { verifyWithHMAC } from "../crypto/sign-verify/hmac.ts";
 import { verifyWithECDSA } from "../crypto/sign-verify/ecdsa.ts";
 import { verifyWithRSAPSS } from "../crypto/sign-verify/rsapss.ts";
+import { verifyWithEdDSA } from "../crypto/sign-verify/eddsa.ts";
 
 import type { JOSEHeader, JWTPayload } from "../types/claims.ts";
+import type { KeyResolver } from "../crypto/jwks.ts";
+import { isJWTError } from "../errors/index.ts";
 
 /**
  * Validates and parses a JWT, verifies it with the given key, and returns the contained payload.
@@ -57,10 +60,23 @@ export async function validateJWT(jwt: string, key: CryptoKey, options?: JWTOpti
 export async function validateJWT(jwt: string, key: false, options?: JWTOptions): Promise<JWTPayload>;
 
 /**
+ * Validates and parses a JWT, verifying it with the key returned by a key resolver, and returns the payload.
+ * The resolver receives the (not yet verified) JOSE header and selects the key, e.g. by `kid`.
+ * See `createLocalJWKSet` and `createRemoteJWKSet`.
+ *
+ * @param {string} jwt - The encoded JWT string.
+ * @param {KeyResolver} key - A function returning the verification key for the JWT's header.
+ * @param {JWTOptions} options - Options to customize JWT parsing behavior.
+ * @returns {Promise<JWTPayload>} A promise resolving to an object representing the decoded JWT payload.
+ */
+export async function validateJWT(jwt: string, key: KeyResolver, options?: JWTOptions): Promise<JWTPayload>;
+
+/**
  * Validates and parses a JWT, verifying it with the given key.
  *
  * @param {string} jwt - The encoded JWT string.
- * @param {CryptoKey | string} key - The HMAC key, RSA/ECDSA public key, or a string to generate a key from.
+ * @param {CryptoKey | string | false | KeyResolver} key - The HMAC key, public key, a string to generate an HMAC key
+ * from, `false` for unsecured JWTs, or a key resolver.
  * @param {JWTOptions} [options] - Options to customize JWT validation (optional).
  * @returns {Promise<JWTPayload>} A promise resolving to the decoded JWT payload.
  * @throws {JWTUnsupportedAlgorithmError} If the key algorithm is not supported.
@@ -69,18 +85,33 @@ export async function validateJWT(jwt: string, key: false, options?: JWTOptions)
  * @throws {JWTExpiredError} If the JWT has expired (and expiration validation is enabled).
  * @throws {JWTNotYetValidError} If the JWT is not yet valid based on its 'nbf' claim (and 'nbf' validation is enabled).
  * @throws {JWTRequiredClaimMissingError} If the 'exp' or 'nbf' claims are missing (and validation is enabled).
- * @throws {JWTParseError} If the JWT payload is not valid UTF-8 encoded JSON object.
+ * @throws {JWTParseError} If the JWT header or payload is not a valid UTF-8 encoded JSON object.
+ * @throws {JWTInvalidHeaderError} If the header's `alg` does not match the key, it contains `crit`, or `typ` is unexpected.
+ * @throws {JWTAlgorithmMismatchError} If the key's algorithm is not in the `algorithms` allow-list.
+ * @throws {JWTClaimValidationError} If `iss`, `aud`, `sub` or `iat` do not match the `issuer`, `audience`,
+ * `subject` or `maxTokenAge` options.
  */
 export async function validateJWT(
     jwt: string,
-    key: CryptoKey | string | false,
+    key: CryptoKey | string | false | KeyResolver,
     options?: JWTOptions,
 ): Promise<JWTPayload> {
     options = simpleMerge(defaultOptions, options);
 
     const jwtParts = validateParts(jwt, true);
+    const header = parseJSONPart(jwtParts[0], "header") as JOSEHeader;
+
+    if (typeof key === "function") {
+        key = await resolveKey(key, header);
+    }
 
     const { algorithm, key: processedKey } = await processKey(key, options);
+
+    if (options?.algorithms !== undefined && !options.algorithms.includes(algorithm)) {
+        throw new JWTAlgorithmMismatchError(`Algorithm '${algorithm}' is not in the list of allowed algorithms.`);
+    }
+
+    validateHeader(header, algorithm, options);
 
     const unsignedData = `${jwtParts[0]}.${jwtParts[1]}`;
     const signature = jwtParts[2];
@@ -164,46 +195,72 @@ function parseJSONPart(part: string, partName: "header" | "payload"): Record<str
     return parsed;
 }
 /**
- * Processes the provided key and options, handling algorithm selection, key generation, and compatibility checks.
+ * Calls a key resolver and checks that it returned a key.
  *
- * @param {CryptoKey | string | false} key - The key (or a string to generate one), or 'false' for unsecured JWTs.
- * @param {JWTOptions} [options] - Options for customizing JWT creation.
- * @returns {Promise<{ algorithm: string, key: CryptoKey | false }>} A promise resolving to an object containing the final algorithm and the processed key (which could be 'false' for unsecured JWTs).
+ * @param {KeyResolver} resolver - The key resolver.
+ * @param {JOSEHeader} header - The (unverified) JOSE header of the JWT.
+ * @returns {Promise<CryptoKey>} The resolved key.
+ * @throws {JWTValidationError} If the resolver fails or does not return a CryptoKey.
  */
-async function processKey(
-    key: CryptoKey | string | false,
-    options?: JWTOptions,
-): Promise<{ algorithm: string; key: CryptoKey | false }> {
-    let algorithm: string | null;
-
-    if (key === false || (typeof key === "string" && key === "none")) {
-        key = false;
-        options!.algorithm = "none";
-        algorithm = "none";
-
-        return { algorithm, key };
-    } else {
-        if (typeof key === "string" && options?.algorithm) {
-            key = await generateKey(key, options?.algorithm as SupportedKeyAlgorithms);
-        } else if (typeof key === "string") {
-            key = await generateKey(key);
+async function resolveKey(resolver: KeyResolver, header: JOSEHeader): Promise<CryptoKey> {
+    let resolved: unknown;
+    try {
+        // Pass a copy so that the resolver cannot alter the header that is validated afterwards.
+        resolved = await resolver(structuredClone(header));
+    } catch (error) {
+        if (isJWTError(error)) {
+            throw error;
         }
-
-        const keyAlgorithm = detectAlgorithm(key);
-        algorithm = options?.algorithm || keyAlgorithm;
-
-        if (algorithm !== keyAlgorithm) {
-            throw new JWTAlgorithmMismatchError(
-                `Incompatible algorithm '${algorithm}' for key using '${keyAlgorithm}'. Provide a compatible key or omit the 'algorithm' option.`,
-            );
-        }
-
-        if (!algorithm || !(algorithm in algorithmMapping)) {
-            throw new JWTUnsupportedAlgorithmError("Unsupported key algorithm.");
-        }
-
-        return { algorithm, key };
+        throw new JWTValidationError("Key resolver failed.", { cause: error });
     }
+    // Resolvers must return a real key: unsecured validation can never be selected by a (possibly remote) resolver.
+    if (typeof resolved !== "object" || resolved === null || !("algorithm" in resolved) || !("type" in resolved)) {
+        throw new JWTValidationError("Key resolver must return a CryptoKey.");
+    }
+    return resolved as CryptoKey;
+}
+
+/**
+ * Validates the JOSE header against the verification algorithm and options (RFC 7515 section 5.2, RFC 8725).
+ *
+ * @param {JOSEHeader} header - The decoded JOSE header.
+ * @param {string} algorithm - The algorithm of the verification key ("none" for unsecured JWTs).
+ * @param {JWTOptions} [options] - Validation options.
+ * @throws {JWTInvalidHeaderError} If the header is not acceptable.
+ */
+function validateHeader(header: JOSEHeader, algorithm: string, options?: JWTOptions): void {
+    if (typeof header.alg !== "string") {
+        throw new JWTInvalidHeaderError("Missing or invalid 'alg' header.");
+    }
+
+    // The algorithm is always taken from the key; the header must agree with it. Unsecured
+    // validation (key `false`) keeps accepting any 'alg' for backwards compatibility.
+    if (algorithm !== "none" && header.alg !== algorithm) {
+        throw new JWTInvalidHeaderError(
+            `JWT 'alg' header '${header.alg}' does not match the key algorithm '${algorithm}'.`,
+        );
+    }
+
+    // No JOSE extensions are supported, so any critical extension must be rejected (RFC 7515 section 4.1.11).
+    if ("crit" in header) {
+        throw new JWTInvalidHeaderError("Unsupported 'crit' header: no critical extensions are supported.");
+    }
+
+    if (options?.typ !== undefined) {
+        if (typeof header.typ !== "string" || normalizeTyp(header.typ) !== normalizeTyp(options.typ)) {
+            throw new JWTInvalidHeaderError(`Unexpected 'typ' header, expected '${options.typ}'.`);
+        }
+    }
+}
+
+/**
+ * Normalizes a media type for comparison: lowercases it and removes an "application/" prefix when the
+ * remainder contains no further "/" (RFC 7515 section 4.1.9).
+ */
+function normalizeTyp(typ: string): string {
+    const lower = typ.toLowerCase();
+    const withoutPrefix = lower.startsWith("application/") ? lower.slice("application/".length) : lower;
+    return withoutPrefix.includes("/") ? lower : withoutPrefix;
 }
 
 /**
@@ -245,6 +302,59 @@ function validateClaims(payload: JWTPayload, options?: JWTOptions): void {
             throw new JWTRequiredClaimMissingError("nbf");
         }
     }
+
+    for (const claim of options?.requiredClaims ?? []) {
+        if (payload[claim] === undefined) {
+            throw new JWTRequiredClaimMissingError(claim);
+        }
+    }
+
+    if (options?.issuer !== undefined) {
+        const issuers = Array.isArray(options.issuer) ? options.issuer : [options.issuer];
+        if (payload.iss === undefined) {
+            throw new JWTRequiredClaimMissingError("iss");
+        }
+        if (typeof payload.iss !== "string" || !issuers.includes(payload.iss)) {
+            throw new JWTClaimValidationError("iss", "Unexpected 'iss' claim value.");
+        }
+    }
+
+    if (options?.audience !== undefined) {
+        const expected = Array.isArray(options.audience) ? options.audience : [options.audience];
+        if (payload.aud === undefined) {
+            throw new JWTRequiredClaimMissingError("aud");
+        }
+        const audiences: unknown[] = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+        if (!audiences.some((aud) => typeof aud === "string" && expected.includes(aud))) {
+            throw new JWTClaimValidationError("aud", "Unexpected 'aud' claim value.");
+        }
+    }
+
+    if (options?.subject !== undefined) {
+        if (payload.sub === undefined) {
+            throw new JWTRequiredClaimMissingError("sub");
+        }
+        if (payload.sub !== options.subject) {
+            throw new JWTClaimValidationError("sub", "Unexpected 'sub' claim value.");
+        }
+    }
+
+    if (options?.maxTokenAge !== undefined) {
+        const maxAge = typeof options.maxTokenAge === "number"
+            ? options.maxTokenAge
+            : parseDuration(options.maxTokenAge);
+        if (payload.iat === undefined) {
+            throw new JWTRequiredClaimMissingError("iat");
+        }
+        const leeway = options?.clockSkewLeewaySeconds || 0;
+        const age = now() - payload.iat;
+        if (age > maxAge + leeway) {
+            throw new JWTExpiredError();
+        }
+        if (age < -leeway) {
+            throw new JWTClaimValidationError("iat", "JWT 'iat' claim is in the future.");
+        }
+    }
 }
 
 /**
@@ -269,6 +379,8 @@ export async function verify(key: CryptoKey, data: string, signature: string, op
             return await verifyWithECDSA(key, data, signature);
         case "RSA-PSS":
             return await verifyWithRSAPSS(key, data, signature, options);
+        case "Ed25519":
+            return await verifyWithEdDSA(key, data, signature);
         default:
             throw new JWTUnsupportedAlgorithmError("Unsupported algorithm");
     }

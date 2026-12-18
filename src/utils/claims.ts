@@ -1,5 +1,5 @@
 // claims.ts
-import { JWTValidationError } from "../errors/index.ts";
+import { JWTFormatError, JWTValidationError } from "../errors/index.ts";
 import type { JWTPayload } from "../types/claims.ts";
 
 /**
@@ -41,4 +41,34 @@ export function isJSONObject(value: unknown): value is Record<string, unknown> {
  */
 export function now(): number {
     return Math.floor(Date.now() / 1000);
+}
+
+/**
+ * Parses a duration string like "1d", "2h", "30m", or "15s" and returns the equivalent time in seconds.
+ *
+ * @param {string} durationStr - The duration string to parse.
+ * @returns {number} The duration in seconds.
+ * @throws {JWTFormatError} If the duration string is invalid.
+ */
+export function parseDuration(durationStr: string): number {
+    const match = typeof durationStr === "string" ? durationStr.match(/^(\d+)([dhms])$/) : null;
+    if (!match) {
+        throw new JWTFormatError(`Invalid duration format: ${durationStr}`);
+    }
+
+    const amount = parseInt(match[1], 10);
+    const unit = match[2];
+
+    switch (unit) {
+        case "d":
+            return amount * 24 * 60 * 60;
+        case "h":
+            return amount * 60 * 60;
+        case "m":
+            return amount * 60;
+        case "s":
+            return amount;
+    }
+    // This line should never be reached due to the regex and switch cases
+    throw new JWTFormatError("Unexpected error in duration parsing");
 }
