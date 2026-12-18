@@ -2,7 +2,6 @@
 import { decodeBase64, encodeBase64, textDecode, textEncode } from "../utils/encoding.ts";
 import { JWTFormatError, JWTUnsupportedAlgorithmError, JWTValidationError } from "../errors/index.ts";
 import { algorithmMapping } from "../types/options.ts";
-import { readFile, writeFile } from "@cross/fs/io";
 import { isMLDSA } from "../utils/index.ts";
 
 /**
@@ -261,7 +260,8 @@ export async function exportPEMKey(key: CryptoKey, filePathOrOptions?: string | 
 
     if (filePath) {
         try {
-            await writeFile(filePath, pemKey, { mode: options?.mode ?? 0o600 });
+            const fs = await loadFileSystem();
+            await fs.writeFile(filePath, pemKey, { mode: options?.mode ?? 0o600 });
         } catch (error) {
             throw new JWTFormatError("Failed to write PEM file.", { cause: error });
         }
@@ -309,7 +309,8 @@ export async function importPEMKey(keyDataOrPath: string, algorithm: SupportedKe
         pemString = keyDataOrPath;
     } else {
         try {
-            const fileBuffer = await readFile(keyDataOrPath);
+            const fs = await loadFileSystem();
+            const fileBuffer = await fs.readFile(keyDataOrPath);
             pemString = textDecode(new Uint8Array(fileBuffer));
         } catch (error) {
             throw new JWTFormatError("Failed to read PEM file.", { cause: error });
@@ -414,4 +415,23 @@ async function wrapCryptoError<T>(
  */
 export function isNotSupportedError(error: unknown): boolean {
     return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "NotSupportedError";
+}
+
+/**
+ * The subset of `node:fs/promises` used for reading and writing PEM files.
+ */
+interface FileSystem {
+    readFile(path: string): Promise<Uint8Array>;
+    writeFile(path: string, data: string, options: { mode: number }): Promise<void>;
+}
+
+/**
+ * Loads `node:fs/promises` (available in Node.js, Deno and Bun) only when a file is actually read or written.
+ * It is a dynamic import, so that the library also loads in environments without a file system (e.g. browsers);
+ * bundlers keep the Node.js built-in out of the main bundle.
+ *
+ * @returns {Promise<FileSystem>} The file system functions.
+ */
+async function loadFileSystem(): Promise<FileSystem> {
+    return await import("node:fs/promises") as unknown as FileSystem;
 }
