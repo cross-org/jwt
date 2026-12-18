@@ -14,12 +14,14 @@ export interface JWTOptions {
     setIat?: boolean;
 
     /**
-     * If true, the 'exp' (expiration time) claim will be validated during creation and parsing.
+     * If true, the 'exp' (expiration time) claim is required: when signing it must be present and in the future,
+     * when validating it must be present. A present 'exp' claim is always checked when validating.
      */
     validateExp?: boolean;
 
     /**
-     *  If true, the 'nbf' (not before) claim will be validated during creation and parsing.
+     * If true, the 'nbf' (not before) claim is required: when signing it must be present and in the future,
+     * when validating it must be present. A present 'nbf' claim is always checked when validating.
      */
     validateNbf?: boolean;
 
@@ -56,6 +58,13 @@ export interface JWTOptions {
      * an "application/" prefix is ignored, as allowed by RFC 7515 section 4.1.9. Not checked when omitted.
      */
     typ?: string;
+
+    /**
+     * Must be true to validate an unsecured JWT (key `false`, RFC 7519 section 6). Such tokens carry no
+     * signature, so only enable this when their integrity is protected by other means. The token's `alg`
+     * header must be "none" and its signature part must be empty.
+     */
+    allowUnsecured?: boolean;
 
     /**
      * Allow-list of algorithms accepted when validating (e.g. ["RS256", "ES256"]). The key's algorithm must be

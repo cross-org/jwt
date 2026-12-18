@@ -8,10 +8,13 @@ import {
     generateKeyPair,
     importPEMKey,
     importPEMKeySafe,
+    JWTAlgorithmMismatchError,
     JWTExpiredError,
     JWTFormatError,
     JWTInvalidHeaderError,
+    JWTNotYetValidError,
     JWTParseError,
+    JWTRequiredClaimMissingError,
     JWTUnsupportedAlgorithmError,
     JWTValidationError,
     signJWT,
@@ -73,6 +76,26 @@ test("validateJWT() rejects a token on its expiration second (RFC 7519 4.1.4)", 
         () => validateJWT(jwt, secret, { validateExp: true, clockSkewLeewaySeconds: 0 }),
         JWTExpiredError,
     );
+});
+
+test("validateJWT() checks a present 'exp' and 'nbf' by default (2.0)", async () => {
+    const expired = await forgePayload({ exp: nowSeconds() - 3600 });
+    await assertRejects(() => validateJWT(expired, secret), JWTExpiredError);
+    const notYetValid = await forgePayload({ nbf: nowSeconds() + 3600 });
+    await assertRejects(() => validateJWT(notYetValid, secret), JWTNotYetValidError);
+
+    // The leeway still applies.
+    const exp = nowSeconds() - 10;
+    const justExpired = await forgePayload({ exp });
+    assertEquals((await validateJWT(justExpired, secret)).exp, exp);
+    await assertRejects(() => validateJWT(justExpired, secret, { clockSkewLeewaySeconds: 0 }), JWTExpiredError);
+});
+
+test("validateExp / validateNbf make the claims required", async () => {
+    const noTimes = await forgePayload({ sub: "x" });
+    assertEquals((await validateJWT(noTimes, secret)).sub, "x");
+    await assertRejects(() => validateJWT(noTimes, secret, { validateExp: true }), JWTRequiredClaimMissingError);
+    await assertRejects(() => validateJWT(noTimes, secret, { validateNbf: true }), JWTRequiredClaimMissingError);
 });
 
 test("signJWT() rejects non-numeric time claims", async () => {
@@ -293,4 +316,71 @@ test("validateJWT() still rejects a tampered signature", async () => {
     const [header, payload] = jwt.split(".");
     const otherSignature = (await signJWT({ a: 2 }, secret)).split(".")[2];
     await assertRejects(() => validateJWT(`${header}.${payload}.${otherSignature}`, secret), JWTValidationError);
+});
+
+// --- Unsecured JWTs (2.0) ---
+
+test("validateJWT() requires allowUnsecured for unsecured JWTs", async () => {
+    const unsecured = await signJWT({ admin: true }, false);
+    await assertRejects(() => validateJWT(unsecured, false), JWTValidationError, "allowUnsecured");
+    assertEquals((await validateJWT(unsecured, false, { allowUnsecured: true })).admin, true);
+    const safe = await validateJWTSafe(unsecured, false);
+    assert(safe.isErr());
+});
+
+test("validateJWT() with key false only accepts alg 'none' with an empty signature", async () => {
+    const options = { allowUnsecured: true };
+    // A signed token must not be accepted as "unsecured" by ignoring its signature.
+    const signed = await signJWT({ admin: true }, secret);
+    await assertRejects(() => validateJWT(signed, false, options), JWTInvalidHeaderError);
+
+    // alg "none" with a signature appended is not an unsecured JWT either.
+    const unsecured = await signJWT({ admin: true }, false);
+    await assertRejects(() => validateJWT(`${unsecured}c2ln`, false, options), JWTValidationError);
+
+    // Header values other than exactly "none" are rejected.
+    for (const alg of ["None", "NONE", "HS256"]) {
+        const jwt = `${b64json({ alg, typ: "JWT" })}.${b64json({ admin: true })}.`;
+        await assertRejects(() => validateJWT(jwt, false, options), JWTInvalidHeaderError);
+    }
+});
+
+test('the "none" string key is rejected instead of selecting unsecured JWTs', async () => {
+    const unsecured = await signJWT({ admin: true }, false);
+    await assertRejects(() => validateJWT(unsecured, "none", { allowUnsecured: true }), JWTUnsupportedAlgorithmError);
+    await assertRejects(() => signJWT({ admin: true }, "none"), JWTUnsupportedAlgorithmError);
+});
+
+test("signJWT() with key false refuses a conflicting algorithm option", async () => {
+    await assertRejects(() => signJWT({}, false, { algorithm: "HS256" }), JWTAlgorithmMismatchError);
+    const jwt = await signJWT({}, false, { algorithm: "none" });
+    assertEquals(unsafeParseJOSEHeader(jwt).alg, "none");
+    assert(jwt.endsWith("."));
+});
+
+test("validateJWT() rejects a non-numeric clockSkewLeewaySeconds instead of skipping the exp check", async () => {
+    const expired = await forgePayload({ exp: nowSeconds() - 3600 });
+    for (const leeway of ["60", NaN, Infinity, -1]) {
+        const options = { clockSkewLeewaySeconds: leeway as unknown as number };
+        await assertRejects(() => validateJWT(expired, secret, options), JWTValidationError, "clockSkewLeewaySeconds");
+    }
+    // Explicitly unset leeway behaves as 0.
+    const valid = await forgePayload({ exp: nowSeconds() + 3600 });
+    const unset = { clockSkewLeewaySeconds: null as unknown as number };
+    assertEquals(typeof (await validateJWT(valid, secret, unset)).exp, "number");
+});
+
+test("validateJWT() rejects a non-finite or negative numeric maxTokenAge", async () => {
+    const jwt = await forgePayload({ iat: nowSeconds() });
+    for (const maxTokenAge of [NaN, Infinity, -5]) {
+        await assertRejects(() => validateJWT(jwt, secret, { maxTokenAge }), JWTValidationError, "maxTokenAge");
+    }
+});
+
+test("key false ignores an empty algorithm option, like other keys do", async () => {
+    for (const algorithm of ["", null, undefined]) {
+        const options = { algorithm: algorithm as unknown as string };
+        const jwt = await signJWT({ a: 1 }, false, options);
+        assertEquals((await validateJWT(jwt, false, { ...options, allowUnsecured: true })).a, 1);
+    }
 });

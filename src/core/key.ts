@@ -19,12 +19,19 @@ export async function processKey(
 ): Promise<{ algorithm: string; key: CryptoKey | false }> {
     let algorithm: string | null;
 
-    if (key === false || (typeof key === "string" && key === "none")) {
-        key = false;
-        options!.algorithm = "none";
-        algorithm = "none";
-
-        return { algorithm, key };
+    if (key === false) {
+        // Same "not set" rule as for other keys below: any falsy algorithm option is ignored.
+        if (options?.algorithm && options.algorithm !== "none") {
+            throw new JWTAlgorithmMismatchError(
+                `Incompatible algorithm '${options.algorithm}' for an unsecured JWT (key 'false').`,
+            );
+        }
+        return { algorithm: "none", key: false };
+    } else if (key === "none") {
+        // Removed in 2.0: a "none" string used to select unsecured JWTs, which is easy to trigger by accident.
+        throw new JWTUnsupportedAlgorithmError(
+            'The "none" string key is no longer supported. Pass `false` as the key for unsecured JWTs.',
+        );
     } else {
         if (typeof key === "string" && options?.algorithm) {
             key = await generateKey(key, options?.algorithm as SupportedKeyAlgorithms);

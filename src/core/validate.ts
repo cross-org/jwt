@@ -49,7 +49,8 @@ export async function validateJWT(jwt: string, key: string, options?: JWTOptions
 export async function validateJWT(jwt: string, key: CryptoKey, options?: JWTOptions): Promise<JWTPayload>;
 
 /**
- * Validates and parses a JWT and returns the contained payload, no key verification.
+ * Validates and parses an unsecured JWT (`alg` "none", empty signature) and returns the contained payload,
+ * without signature verification. Requires the `allowUnsecured: true` option.
  * See: https://datatracker.ietf.org/doc/html/rfc7519#section-6
  *
  * @param {string} jwt - The encoded JWT string.
@@ -76,15 +77,17 @@ export async function validateJWT(jwt: string, key: KeyResolver, options?: JWTOp
  *
  * @param {string} jwt - The encoded JWT string.
  * @param {CryptoKey | string | false | KeyResolver} key - The HMAC key, public key, a string to generate an HMAC key
- * from, `false` for unsecured JWTs, or a key resolver.
+ * from, `false` for unsecured JWTs (requires `allowUnsecured: true`), or a key resolver.
  * @param {JWTOptions} [options] - Options to customize JWT validation (optional).
  * @returns {Promise<JWTPayload>} A promise resolving to the decoded JWT payload.
  * @throws {JWTUnsupportedAlgorithmError} If the key algorithm is not supported.
  * @throws {JWTFormatError} If the JWT has an invalid format.
- * @throws {JWTValidationError} If the JWT signature verification fails.
- * @throws {JWTExpiredError} If the JWT has expired (and expiration validation is enabled).
- * @throws {JWTNotYetValidError} If the JWT is not yet valid based on its 'nbf' claim (and 'nbf' validation is enabled).
- * @throws {JWTRequiredClaimMissingError} If the 'exp' or 'nbf' claims are missing (and validation is enabled).
+ * @throws {JWTValidationError} If the JWT signature verification fails, or an unsecured JWT is validated without
+ * `allowUnsecured: true` or has a non-empty signature.
+ * @throws {JWTExpiredError} If the JWT has expired ('exp' is always checked when present).
+ * @throws {JWTNotYetValidError} If the JWT is not yet valid ('nbf' is always checked when present).
+ * @throws {JWTRequiredClaimMissingError} If 'exp' or 'nbf' is missing while `validateExp` / `validateNbf` is set,
+ * or another required claim is missing.
  * @throws {JWTParseError} If the JWT header or payload is not a valid UTF-8 encoded JSON object.
  * @throws {JWTInvalidHeaderError} If the header's `alg` does not match the key, it contains `crit`, or `typ` is unexpected.
  * @throws {JWTAlgorithmMismatchError} If the key's algorithm is not in the `algorithms` allow-list.
@@ -107,6 +110,12 @@ export async function validateJWT(
 
     const { algorithm, key: processedKey } = await processKey(key, options);
 
+    if (algorithm === "none" && options?.allowUnsecured !== true) {
+        throw new JWTValidationError(
+            "Unsecured JWT validation (key 'false') requires the `allowUnsecured: true` option.",
+        );
+    }
+
     if (options?.algorithms !== undefined && !options.algorithms.includes(algorithm)) {
         throw new JWTAlgorithmMismatchError(`Algorithm '${algorithm}' is not in the list of allowed algorithms.`);
     }
@@ -117,7 +126,10 @@ export async function validateJWT(
     const signature = jwtParts[2];
 
     if (algorithm === "none") {
-        // Skip signature validation for unsecured JWTs
+        // An unsecured JWT has no signature (RFC 7515 appendix A.5); anything else is not an unsecured JWT.
+        if (signature !== "") {
+            throw new JWTValidationError("Unsecured JWT must have an empty signature.");
+        }
     } else {
         let isValid: boolean;
         try {
@@ -233,9 +245,8 @@ function validateHeader(header: JOSEHeader, algorithm: string, options?: JWTOpti
         throw new JWTInvalidHeaderError("Missing or invalid 'alg' header.");
     }
 
-    // The algorithm is always taken from the key; the header must agree with it. Unsecured
-    // validation (key `false`) keeps accepting any 'alg' for backwards compatibility.
-    if (algorithm !== "none" && header.alg !== algorithm) {
+    // The algorithm is always taken from the key (or is "none" for key `false`); the header must agree with it.
+    if (header.alg !== algorithm) {
         throw new JWTInvalidHeaderError(
             `JWT 'alg' header '${header.alg}' does not match the key algorithm '${algorithm}'.`,
         );
@@ -264,43 +275,42 @@ function normalizeTyp(typ: string): string {
 }
 
 /**
- * Validates the 'exp' and 'nbf' claims of a JWT payload (if validation is enabled in options).
+ * Validates the claims of a JWT payload: 'exp' and 'nbf' whenever present, plus the claim options.
  *
  * @param {JWTPayload} payload - The JWT payload to validate.
- * @param {JWTOptions} [options] - Options for JWT creation.
+ * @param {JWTOptions} [options] - Validation options.
  * @throws {JWTValidationError} If a time-based claim is not a finite number.
- * @throws {JWTExpiredError} If the 'exp' claim expired.
+ * @throws {JWTExpiredError} If the 'exp' claim expired, or the token is older than `maxTokenAge`.
  * @throws {JWTNotYetValidError} If the 'nbf' claim is not yet valid.
- * @throws {JWTRequiredClaimMissingError} If a required claim ('exp' or 'nbf') is missing.
+ * @throws {JWTRequiredClaimMissingError} If a required claim is missing.
  */
 function validateClaims(payload: JWTPayload, options?: JWTOptions): void {
     assertNumericDateClaims(payload);
 
-    if (options?.validateExp) {
-        if (payload.exp !== undefined) {
-            const currentTimestamp = now();
-            const effectiveExpiry = payload.exp + (options?.clockSkewLeewaySeconds || 0);
-
-            // RFC 7519 section 4.1.4: the JWT must not be accepted on or after the expiration time.
-            if (currentTimestamp >= effectiveExpiry) {
-                throw new JWTExpiredError();
-            }
-        } else {
-            throw new JWTRequiredClaimMissingError("exp");
-        }
+    const leeway = options?.clockSkewLeewaySeconds ?? 0;
+    // Guard against untyped configuration such as a string from an environment variable: "60" would turn
+    // `exp + leeway` into string concatenation and silently disable the expiry check.
+    if (typeof leeway !== "number" || !Number.isFinite(leeway) || leeway < 0) {
+        throw new JWTValidationError("Invalid 'clockSkewLeewaySeconds' option: must be a non-negative finite number.");
     }
 
-    if (options?.validateNbf) {
-        if (payload.nbf !== undefined) {
-            const currentTimestamp = now();
-            const effectiveNotBefore = payload.nbf - (options?.clockSkewLeewaySeconds || 0);
-
-            if (currentTimestamp < effectiveNotBefore) {
-                throw new JWTNotYetValidError();
-            }
-        } else {
-            throw new JWTRequiredClaimMissingError("nbf");
+    // 'exp' and 'nbf' are always checked when present (RFC 7519 sections 4.1.4 and 4.1.5).
+    // The validateExp / validateNbf options additionally make the claims required.
+    if (payload.exp !== undefined) {
+        // The JWT must not be accepted on or after the expiration time.
+        if (now() >= payload.exp + leeway) {
+            throw new JWTExpiredError();
         }
+    } else if (options?.validateExp) {
+        throw new JWTRequiredClaimMissingError("exp");
+    }
+
+    if (payload.nbf !== undefined) {
+        if (now() < payload.nbf - leeway) {
+            throw new JWTNotYetValidError();
+        }
+    } else if (options?.validateNbf) {
+        throw new JWTRequiredClaimMissingError("nbf");
     }
 
     for (const claim of options?.requiredClaims ?? []) {
@@ -343,10 +353,12 @@ function validateClaims(payload: JWTPayload, options?: JWTOptions): void {
         const maxAge = typeof options.maxTokenAge === "number"
             ? options.maxTokenAge
             : parseDuration(options.maxTokenAge);
+        if (!Number.isFinite(maxAge) || maxAge < 0) {
+            throw new JWTValidationError("Invalid 'maxTokenAge' option: must be a non-negative finite number.");
+        }
         if (payload.iat === undefined) {
             throw new JWTRequiredClaimMissingError("iat");
         }
-        const leeway = options?.clockSkewLeewaySeconds || 0;
         const age = now() - payload.iat;
         if (age > maxAge + leeway) {
             throw new JWTExpiredError();
