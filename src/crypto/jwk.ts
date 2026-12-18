@@ -21,7 +21,7 @@ export interface JWK extends JsonWebKey {
 /**
  * Algorithms that can be used with a JWK.
  */
-export type SupportedJWKAlgorithms = Exclude<SupportedKeyPairAlgorithms, "none"> | SupportedKeyAlgorithms;
+export type SupportedJWKAlgorithms = SupportedKeyPairAlgorithms | SupportedKeyAlgorithms;
 
 /**
  * Minimum secret sizes for HMAC keys (RFC 7518 section 3.2).

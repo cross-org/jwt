@@ -22,8 +22,7 @@ export type SupportedKeyPairAlgorithms =
     | "EdDSA"
     | "PS256"
     | "PS384"
-    | "PS512"
-    | "none";
+    | "PS512";
 
 /**
  * Options for key generation
@@ -284,7 +283,7 @@ function formatAsPem(header: string, keyData: ArrayBuffer) {
  * PEM type (only "PRIVATE KEY" (PKCS#8) and "PUBLIC KEY" (SPKI) are supported), or cannot be read.
  */
 export async function importPEMKey(keyDataOrPath: string, algorithm: SupportedKeyPairAlgorithms): Promise<CryptoKey> {
-    if (algorithm === "none" || !Object.hasOwn(algorithmMapping, algorithm)) {
+    if ((algorithm as string) === "none" || !Object.hasOwn(algorithmMapping, algorithm)) {
         throw new JWTUnsupportedAlgorithmError("Unsupported key algorithm");
     }
     if (typeof keyDataOrPath !== "string") {

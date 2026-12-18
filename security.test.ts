@@ -8,6 +8,7 @@ import {
     generateKeyPair,
     importPEMKey,
     importPEMKeySafe,
+    JWTAlgorithmMismatchError,
     JWTExpiredError,
     JWTFormatError,
     JWTInvalidHeaderError,
@@ -315,4 +316,44 @@ test("validateJWT() still rejects a tampered signature", async () => {
     const [header, payload] = jwt.split(".");
     const otherSignature = (await signJWT({ a: 2 }, secret)).split(".")[2];
     await assertRejects(() => validateJWT(`${header}.${payload}.${otherSignature}`, secret), JWTValidationError);
+});
+
+// --- Unsecured JWTs (2.0) ---
+
+test("validateJWT() requires allowUnsecured for unsecured JWTs", async () => {
+    const unsecured = await signJWT({ admin: true }, false);
+    await assertRejects(() => validateJWT(unsecured, false), JWTValidationError, "allowUnsecured");
+    assertEquals((await validateJWT(unsecured, false, { allowUnsecured: true })).admin, true);
+    const safe = await validateJWTSafe(unsecured, false);
+    assert(safe.isErr());
+});
+
+test("validateJWT() with key false only accepts alg 'none' with an empty signature", async () => {
+    const options = { allowUnsecured: true };
+    // A signed token must not be accepted as "unsecured" by ignoring its signature.
+    const signed = await signJWT({ admin: true }, secret);
+    await assertRejects(() => validateJWT(signed, false, options), JWTInvalidHeaderError);
+
+    // alg "none" with a signature appended is not an unsecured JWT either.
+    const unsecured = await signJWT({ admin: true }, false);
+    await assertRejects(() => validateJWT(`${unsecured}c2ln`, false, options), JWTValidationError);
+
+    // Header values other than exactly "none" are rejected.
+    for (const alg of ["None", "NONE", "HS256"]) {
+        const jwt = `${b64json({ alg, typ: "JWT" })}.${b64json({ admin: true })}.`;
+        await assertRejects(() => validateJWT(jwt, false, options), JWTInvalidHeaderError);
+    }
+});
+
+test('the "none" string key is rejected instead of selecting unsecured JWTs', async () => {
+    const unsecured = await signJWT({ admin: true }, false);
+    await assertRejects(() => validateJWT(unsecured, "none", { allowUnsecured: true }), JWTUnsupportedAlgorithmError);
+    await assertRejects(() => signJWT({ admin: true }, "none"), JWTUnsupportedAlgorithmError);
+});
+
+test("signJWT() with key false refuses a conflicting algorithm option", async () => {
+    await assertRejects(() => signJWT({}, false, { algorithm: "HS256" }), JWTAlgorithmMismatchError);
+    const jwt = await signJWT({}, false, { algorithm: "none" });
+    assertEquals(unsafeParseJOSEHeader(jwt).alg, "none");
+    assert(jwt.endsWith("."));
 });

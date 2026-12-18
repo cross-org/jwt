@@ -96,6 +96,10 @@ test("algorithms: the key's algorithm must be allowed", async () => {
 
 test("algorithms: leaving out 'none' blocks unsecured validation", async () => {
     const unsecured = await signJWT({ admin: true }, false);
-    await assertRejects(() => validateJWT(unsecured, false, { algorithms: ["HS256"] }), JWTAlgorithmMismatchError);
-    await assertRejects(() => validateJWT(unsecured, "none", { algorithms: ["HS256"] }), JWTAlgorithmMismatchError);
+    await assertRejects(
+        () => validateJWT(unsecured, false, { allowUnsecured: true, algorithms: ["HS256"] }),
+        JWTAlgorithmMismatchError,
+    );
+    const payload = await validateJWT(unsecured, false, { allowUnsecured: true, algorithms: ["HS256", "none"] });
+    assertEquals(payload.admin, true);
 });

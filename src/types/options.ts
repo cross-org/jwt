@@ -60,6 +60,13 @@ export interface JWTOptions {
     typ?: string;
 
     /**
+     * Must be true to validate an unsecured JWT (key `false`, RFC 7519 section 6). Such tokens carry no
+     * signature, so only enable this when their integrity is protected by other means. The token's `alg`
+     * header must be "none" and its signature part must be empty.
+     */
+    allowUnsecured?: boolean;
+
+    /**
      * Allow-list of algorithms accepted when validating (e.g. ["RS256", "ES256"]). The key's algorithm must be
      * in the list, which also allows rejecting unsecured validation by leaving out "none".
      */

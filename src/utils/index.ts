@@ -11,13 +11,11 @@ const ecdsaAlgorithms: Record<string, string> = {
 /**
  * Detects the algorithm used by a provided CryptoKey object.
  *
- * @param {CryptoKey | "none"} key - The key to analyze, or a "none"-string.
+ * @param {CryptoKey} key - The key to analyze.
  * @returns {string | null} The detected algorithm name (e.g., "HS256", "ES384", "RS256") or null if unsupported.
  */
-export function detectAlgorithm(key: CryptoKey | "none"): string | null {
-    if (typeof key === "string" && key === "none") {
-        return key;
-    } else if (typeof key === "object") {
+export function detectAlgorithm(key: CryptoKey): string | null {
+    if (typeof key === "object" && key !== null) {
         const algorithm = key.algorithm;
         if (algorithm.name === "HMAC") {
             return `HS${(algorithm as HmacKeyAlgorithm).hash.name.replace("SHA-", "")}`;
