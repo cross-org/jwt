@@ -163,6 +163,17 @@ export const algorithmMapping = deepFreeze({
         name: "Ed25519",
     },
 
+    // ML-DSA (FIPS 204, RFC 9964), post-quantum. Requires runtime WebCrypto support.
+    "ML-DSA-44": {
+        name: "ML-DSA-44",
+    },
+    "ML-DSA-65": {
+        name: "ML-DSA-65",
+    },
+    "ML-DSA-87": {
+        name: "ML-DSA-87",
+    },
+
     // RSA-PPS
     PS256: {
         name: "RSA-PSS",
