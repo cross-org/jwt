@@ -3,21 +3,28 @@
   "specifiers": {
     "jsr:@check/deps@*": "0.7.7",
     "jsr:@cross/deepmerge@1": "1.0.1",
-    "jsr:@cross/dir@^1.1.0": "1.3.2",
-    "jsr:@cross/env@1": "1.0.3",
+    "jsr:@cross/env@1": "1.0.5",
     "jsr:@cross/fs@~0.1.11": "0.1.14",
     "jsr:@cross/runtime@1": "1.0.0",
     "jsr:@cross/runtime@1.0": "1.0.0",
     "jsr:@cross/test@^0.0.14": "0.0.14",
     "jsr:@cross/utils@0.16": "0.16.0",
+    "jsr:@david/code-block-writer@^13.0.3": "13.0.3",
+    "jsr:@deno/dnt@0.44": "0.44.0",
     "jsr:@std/assert@^1.0.11": "1.0.19",
     "jsr:@std/encoding@^1.0.7": "1.0.11",
+    "jsr:@std/fmt@1": "1.0.10",
+    "jsr:@std/fs@1": "1.0.24",
     "jsr:@std/internal@^1.0.12": "1.0.14",
     "jsr:@std/internal@^1.0.14": "1.0.14",
     "jsr:@std/jsonc@^1.0.1": "1.0.3",
+    "jsr:@std/path@1": "1.1.6",
     "jsr:@std/path@^1.0.8": "1.1.6",
+    "jsr:@std/path@^1.1.5": "1.1.6",
     "jsr:@std/path@~1.0.0-rc.2": "1.0.9",
-    "jsr:@std/semver@^1.0.3": "1.0.8"
+    "jsr:@std/semver@^1.0.3": "1.0.8",
+    "jsr:@ts-morph/bootstrap@0.29": "0.29.0",
+    "jsr:@ts-morph/common@0.29": "0.29.1"
   },
   "jsr": {
     "@check/deps@0.7.7": {
@@ -32,16 +39,8 @@
     "@cross/deepmerge@1.0.1": {
       "integrity": "7a224229f1a463087d62cef8729d26263ed4f5e3c2f2bfec64fc0a16a9dbc754"
     },
-    "@cross/dir@1.3.2": {
-      "integrity": "e724d0d77e0c027a3ce3532372612a8bdf8c9466c466532a64ede17c415071ef",
-      "dependencies": [
-        "jsr:@cross/env",
-        "jsr:@cross/runtime@1",
-        "jsr:@cross/utils"
-      ]
-    },
-    "@cross/env@1.0.3": {
-      "integrity": "218d2dd68bec55cf047d1670a8bddc304b9c011a8ad22e647afa916bb796c8b4",
+    "@cross/env@1.0.5": {
+      "integrity": "7690e408079ac0a50b0d5f603d3b0684b4e8bb4cf1c924d9183030218c7c396e",
       "dependencies": [
         "jsr:@cross/deepmerge",
         "jsr:@cross/runtime@1"
@@ -50,7 +49,6 @@
     "@cross/fs@0.1.14": {
       "integrity": "d59c53ef26e02d1d0369b0bcf1d01dbac89ef2fbc938c00ae9d8e7ed281ae96b",
       "dependencies": [
-        "jsr:@cross/dir",
         "jsr:@cross/env",
         "jsr:@cross/runtime@1",
         "jsr:@std/path@^1.0.8"
@@ -72,6 +70,19 @@
         "jsr:@cross/runtime@1"
       ]
     },
+    "@david/code-block-writer@13.0.3": {
+      "integrity": "f98c77d320f5957899a61bfb7a9bead7c6d83ad1515daee92dbacc861e13bb7f"
+    },
+    "@deno/dnt@0.44.0": {
+      "integrity": "87f4cf9f6b87f5d443ed981781440c21106c7097bed07f9b58a5dcaf0d1e7289",
+      "dependencies": [
+        "jsr:@david/code-block-writer",
+        "jsr:@std/fmt",
+        "jsr:@std/fs",
+        "jsr:@std/path@1",
+        "jsr:@ts-morph/bootstrap"
+      ]
+    },
     "@std/assert@1.0.19": {
       "integrity": "eaada96ee120cb980bc47e040f82814d786fe8162ecc53c91d8df60b8755991e",
       "dependencies": [
@@ -80,6 +91,16 @@
     },
     "@std/encoding@1.0.11": {
       "integrity": "e7cef2f0b3153bccc17431e7c864a1de03a4b6d9647389c43e08aaa775d37385"
+    },
+    "@std/fmt@1.0.10": {
+      "integrity": "90dfba288802ac6de82fb31d0917eb9e4450b9925b954d5e51fc29ac07419db5"
+    },
+    "@std/fs@1.0.24": {
+      "integrity": "f3061b45b81673a2bece689da041df32d174be064c89eb6397fb5718d3fb7877",
+      "dependencies": [
+        "jsr:@std/internal@^1.0.14",
+        "jsr:@std/path@^1.1.5"
+      ]
     },
     "@std/internal@1.0.14": {
       "integrity": "291516b3d4c35024d6ffbc0a9df5bf4c64116e05b50012cf846710152d2ffdf7"
@@ -98,13 +119,26 @@
     },
     "@std/semver@1.0.8": {
       "integrity": "dc830e8b8b6a380c895d53fbfd1258dc253704ca57bbe1629ac65fd7830179b7"
+    },
+    "@ts-morph/bootstrap@0.29.0": {
+      "integrity": "69f9b1b42b03423308a9f623f924174181ef20f6f2a8771799f216f561b9b7a6",
+      "dependencies": [
+        "jsr:@ts-morph/common"
+      ]
+    },
+    "@ts-morph/common@0.29.1": {
+      "integrity": "b46478d7908609729d6fb2c02f016d65169987606e7283ef6b7db24c30d6564f",
+      "dependencies": [
+        "jsr:@std/fs",
+        "jsr:@std/path@1"
+      ]
     }
   },
   "workspace": {
     "dependencies": [
       "jsr:@cross/deepmerge@1",
-      "jsr:@cross/fs@~0.1.11",
       "jsr:@cross/test@^0.0.14",
+      "jsr:@deno/dnt@0.44",
       "jsr:@std/assert@^1.0.11",
       "jsr:@std/encoding@^1.0.7"
     ]

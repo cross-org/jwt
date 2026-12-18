@@ -16,4 +16,44 @@ jobs:
     bun_ci:
         uses: cross-org/workflows/.github/workflows/bun-ci.yml@42538c5503ed820004c5f18f399a5dae42698982
         with:
-            jsr_dependencies: "@cross/deepmerge @cross/fs @cross/test @std/assert @std/encoding"
+            jsr_dependencies: "@cross/deepmerge @cross/test @std/assert @std/encoding"
+
+    # Runs the test suite from source on the supported Node.js versions (the shared node-ci workflow still
+    # targets Node 18/20, which are end-of-life and lack APIs this library needs).
+    node_ci:
+        runs-on: ubuntu-latest
+        strategy:
+            matrix:
+                node-version: ["22", "24", "26"]
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: ${{ matrix.node-version }}
+            - run: npx --yes jsr@0.16.1 add @cross/deepmerge @cross/test @std/assert @std/encoding
+            - run: npm pkg set type=module
+            - run: npx --yes tsx@4.23.16 --test *.test.ts
+
+    # Builds the npm package (dnt type checks both the ESM and CommonJS output) and checks that it loads.
+    npm_build:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+              with:
+                  deno-version: v2.x
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: "24"
+            - run: deno task build:npm
+            - name: Load the package (ESM and CommonJS)
+              working-directory: ./npm
+              run: |
+                  node --input-type=module -e "import { signJWT, validateJWT } from './esm/mod.js'; const s = 'x'.repeat(32); const p = await validateJWT(await signJWT({ ok: true }, s), s); if (!p.ok) process.exit(1);"
+                  node -e "const { signJWT, validateJWT } = require('./script/mod.js'); const s = 'x'.repeat(32); signJWT({ ok: true }, s).then((t) => validateJWT(t, s)).then((p) => { if (!p.ok) process.exit(1); });"
+            - run: npm pack --dry-run
+              working-directory: ./npm
