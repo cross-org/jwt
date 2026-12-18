@@ -11,6 +11,7 @@ Part of the @cross suite - check out our growing collection of cross-runtime too
 ## Features
 
 - **Secure Cryptography:** Supports HMAC, RSA, RSA-PSS, ECDSA and EdDSA signing algorithms for robust JWT protection.
+- **Post-Quantum Signatures:** ML-DSA (FIPS 204, RFC 9964) on runtimes whose WebCrypto implements it.
 - **Standard Validation:** Checks the JOSE header (`alg`, `crit`, `typ`), always checks `exp` and `nbf` when present,
   and on request `iss`, `aud`, `sub` and token age.
 - **JWK and JWKS:** Import/export JSON Web Keys and validate tokens from OpenID Connect providers with a cached remote
@@ -171,8 +172,8 @@ const payload = await validateJWT(token, jwks, {
 });
 ```
 
-Key sets only ever select asymmetric keys (RSA, RSA-PSS, ECDSA, EdDSA) by the token's `kid` and `alg`; HMAC keys and
-unsecured tokens are never accepted through a key set. You can also pass your own `KeyResolver`, a function that
+Key sets only ever select asymmetric keys (RSA, RSA-PSS, ECDSA, EdDSA, ML-DSA) by the token's `kid` and `alg`; HMAC keys
+and unsecured tokens are never accepted through a key set. You can also pass your own `KeyResolver`, a function that
 receives the token's (unverified) header and returns a `CryptoKey`.
 
 **Safe Error Handling Functions**
@@ -399,7 +400,33 @@ functions:
 | PS256     | RSASSA-PSS using SHA-256 and MGF1 with SHA-256 |
 | PS384     | RSASSA-PSS using SHA-384 and MGF1 with SHA-384 |
 | PS512     | RSASSA-PSS using SHA-512 and MGF1 with SHA-512 |
+| ML-DSA-44 | ML-DSA, NIST category 2 (FIPS 204, RFC 9964)   |
+| ML-DSA-65 | ML-DSA, NIST category 3 (FIPS 204, RFC 9964)   |
+| ML-DSA-87 | ML-DSA, NIST category 5 (FIPS 204, RFC 9964)   |
 | none      | Unsecured JWT (key `false`, see below)         |
+
+### Post-quantum signatures (ML-DSA)
+
+A large enough quantum computer would break RSA, RSA-PSS, ECDSA and EdDSA: the private key can be derived from the
+public key, so anyone could then forge tokens for a published key. HMAC (HS256/384/512) with a long, random secret is
+not affected in practice. For public-key signatures that resist quantum attacks, use ML-DSA:
+
+```javascript
+const { privateKey, publicKey } = await generateKeyPair("ML-DSA-44");
+const jwt = await signJWT({ sub: "user" }, privateKey, { expiresIn: "15m" });
+const payload = await validateJWT(jwt, publicKey, { algorithms: ["ML-DSA-44"] });
+```
+
+- **Runtime support:** ML-DSA comes from the runtime's WebCrypto. It works in current Deno, Node.js and Bun; elsewhere
+  (older runtimes, most browsers) `generateKeyPair` and key imports throw `JWTUnsupportedAlgorithmError`.
+- **Token size:** signatures are 2420 (ML-DSA-44), 3309 (ML-DSA-65) or 4627 (ML-DSA-87) bytes, so tokens are about 3.3,
+  4.5 and 6.3 KB. ML-DSA-44 is the practical choice for cookies (4 KB limit); larger tokens need a header or body.
+- **Keys:** JWKs use the `AKP` key type (`{ "kty": "AKP", "alg": "ML-DSA-44", "pub": "…" }`), and JWK sets select ML-DSA
+  keys like any other. PEM private keys are exported as seed-only PKCS#8, as RFC 9964 requires. OpenSSL writes the seed
+  plus the expanded key by default, which some runtimes (Bun) reject; convert with
+  `openssl pkey -in key.pem -out seed.pem -provparam ml-dsa.output_formats=seed-only`.
+- **Interoperability:** tested against panva/jose and OpenSSL. Hybrid (composite ML-DSA + ECDSA/EdDSA) signatures are
+  not supported yet, as their JOSE specification is still a draft.
 
 ## Usage
 
