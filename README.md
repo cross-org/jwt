@@ -11,8 +11,8 @@ Part of the @cross suite - check out our growing collection of cross-runtime too
 ## Features
 
 - **Secure Cryptography:** Supports HMAC, RSA, RSA-PSS, ECDSA and EdDSA signing algorithms for robust JWT protection.
-- **Standard Validation:** Checks the JOSE header (`alg`, `crit`, `typ`) and, on request, `exp`, `nbf`, `iss`, `aud`,
-  `sub` and token age.
+- **Standard Validation:** Checks the JOSE header (`alg`, `crit`, `typ`), always checks `exp` and `nbf` when present,
+  and on request `iss`, `aud`, `sub` and token age.
 - **JWK and JWKS:** Import/export JSON Web Keys and validate tokens from OpenID Connect providers with a cached remote
   key set.
 - **Cross-Platform:** Functions seamlessly across Deno, Bun, and Node.js environments.
@@ -33,6 +33,9 @@ bunx jsr add @cross/jwt
 # For Node.js
 npx jsr add @cross/jwt
 ```
+
+> **Upgrading from 1.x?** Version 2.0 checks `exp`/`nbf` by default and requires `allowUnsecured` for unsecured JWTs.
+> See [MIGRATION.md](MIGRATION.md).
 
 ## API
 
@@ -59,7 +62,7 @@ const jwt = await signJWT({ hello: "world" }, "Secret my Super Secret at least 6
 // Using a cryptokey the library will parse algorithm from the supplied key
 const jwt = await signJWT({ hello: "world" }, cryptoKey, { setIat: false });
 
-// Create a JWT without signing it, essentially an unsecure JWT.
+// Create a JWT without signing it, an unsecured JWT (alg "none").
 const jwt = await signJWT({ hello: "world" }, false);
 ```
 
@@ -78,8 +81,8 @@ const data = await validateJWT(jwt, "Secret my Super Secret at least 64 bytes lo
 // Using a cryptokey the library will parse algorithm from the supplied key.
 const data = await validateJWT(jwt, cryptoKey);
 
-// Parsing a unsecure JWT
-const data = await validateJWT(jwt, false);
+// Parsing an unsecured JWT (alg "none", empty signature) requires an explicit opt-in.
+const data = await validateJWT(jwt, false, { allowUnsecured: true });
 ```
 
 - **`unsafeParseJWT(jwt: string): JWTPayload`**
@@ -264,9 +267,11 @@ interface JWTOptions {
     algorithm?: string;
     // If true, the 'iat' (issued at) claim will be automatically added to the JWT payload during creation. (default: true)
     setIat?: boolean;
-    // If true, the 'exp' (expiration time) claim will be validated during creation and parsing.
+    // If true, the 'exp' claim is required (and must be in the future when signing).
+    // A present 'exp' is always checked when validating.
     validateExp?: boolean;
-    // If true, the 'nbf' (not before) claim will be validated during creation and parsing.
+    // If true, the 'nbf' claim is required (and must be in the future when signing).
+    // A present 'nbf' is always checked when validating.
     validateNbf?: boolean;
     //The number of seconds of leeway to allow for clock skew during expiration validation. (default: 60)
     clockSkewLeewaySeconds?: number;
@@ -284,7 +289,9 @@ interface JWTOptions {
     // --- Validation only ---
     // Expected 'typ' header (e.g. "JWT", "at+jwt"), compared case-insensitively. Not checked when omitted.
     typ?: string;
-    // Allow-list of accepted algorithms. Leave out "none" to block unsecured validation.
+    // Must be true to validate unsecured JWTs (key false). Default: false.
+    allowUnsecured?: boolean;
+    // Allow-list of accepted algorithms, e.g. ["RS256", "ES256"].
     algorithms?: string[];
     // Expected issuer(s): the 'iss' claim must equal one of them.
     issuer?: string | string[];
@@ -298,6 +305,13 @@ interface JWTOptions {
     maxTokenAge?: string | number;
 }
 ```
+
+**Time-based claims**
+
+`exp` and `nbf` are always checked when a token contains them, with `clockSkewLeewaySeconds` (default 60) of leeway:
+expired tokens throw `JWTExpiredError`, tokens used before `nbf` throw `JWTNotYetValidError`. Set `validateExp` /
+`validateNbf` to also require the claims to be present (`JWTRequiredClaimMissingError` otherwise). To read an expired
+token's payload, for example for logging, use `unsafeParseJWT`.
 
 **Validation of the JOSE header**
 
@@ -385,7 +399,7 @@ functions:
 | PS256     | RSASSA-PSS using SHA-256 and MGF1 with SHA-256 |
 | PS384     | RSASSA-PSS using SHA-384 and MGF1 with SHA-384 |
 | PS512     | RSASSA-PSS using SHA-512 and MGF1 with SHA-512 |
-| none      | Unsecured JWT                                  |
+| none      | Unsecured JWT (key `false`, see below)         |
 
 ## Usage
 
@@ -470,13 +484,14 @@ const jwt = await signJWT(data, key);
 const validatedData = await validateJWT(jwt, key);
 ```
 
-Using a unsecured JWT. Cases in which the JWT content is secured by a means other than a signature and/or encryption
-contained within the JWT.
+Using an unsecured JWT (RFC 7519 section 6), for cases in which the JWT content is secured by a means other than a
+signature and/or encryption contained within the JWT. Validation must be enabled explicitly, and only accepts tokens
+with `alg` "none" and an empty signature.
 
 ```javascript
-//Supply false or "none" instead of key for unsecured JWT.
+// Supply false instead of a key for an unsecured JWT.
 const jwt = await signJWT({ hello: "world" }, false);
-const data = await validateJWT(jwt, "none");
+const data = await validateJWT(jwt, false, { allowUnsecured: true });
 ```
 
 Generate a RSA key pair with custom Modulus length. (only key generation)
