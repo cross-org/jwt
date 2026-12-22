@@ -2,7 +2,8 @@
   "version": "5",
   "specifiers": {
     "jsr:@check/deps@*": "0.7.7",
-    "jsr:@cross/deepmerge@1": "1.0.1",
+    "jsr:@cross/deepmerge@1": "1.1.0",
+    "jsr:@cross/deepmerge@2": "2.0.0",
     "jsr:@cross/env@1": "1.0.5",
     "jsr:@cross/fs@~0.1.11": "0.1.14",
     "jsr:@cross/runtime@1": "1.0.0",
@@ -36,13 +37,16 @@
         "jsr:@std/semver"
       ]
     },
-    "@cross/deepmerge@1.0.1": {
-      "integrity": "7a224229f1a463087d62cef8729d26263ed4f5e3c2f2bfec64fc0a16a9dbc754"
+    "@cross/deepmerge@1.1.0": {
+      "integrity": "6ecfa899eadd5a1b5127b22a9e1b8b37d36cc9d4ae7cbeda0d8018a95159c44f"
+    },
+    "@cross/deepmerge@2.0.0": {
+      "integrity": "19664284f7c123f52a33fa8f9c97b2d21025d01f4e1ebf8c12f120d74a84b7dc"
     },
     "@cross/env@1.0.5": {
       "integrity": "7690e408079ac0a50b0d5f603d3b0684b4e8bb4cf1c924d9183030218c7c396e",
       "dependencies": [
-        "jsr:@cross/deepmerge",
+        "jsr:@cross/deepmerge@1",
         "jsr:@cross/runtime@1"
       ]
     },
@@ -136,7 +140,7 @@
   },
   "workspace": {
     "dependencies": [
-      "jsr:@cross/deepmerge@1",
+      "jsr:@cross/deepmerge@2",
       "jsr:@cross/test@^0.0.14",
       "jsr:@deno/dnt@0.44",
       "jsr:@std/assert@^1.0.11",
